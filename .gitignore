@@ -1,0 +1,24 @@
+# build outputs
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.res
+src/version.dll
+
+# python
+__pycache__/
+*.pyc
+tools/lwmc_importer.json
+
+# editor / OS
+.vs/
+.vscode/
+*.user
+Thumbs.db
+desktop.ini
+
+# runtime logs
+*.log
+Mods/

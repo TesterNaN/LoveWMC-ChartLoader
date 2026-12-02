@@ -1,0 +1,32 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build version.dll
+        working-directory: src
+        shell: cmd
+        run: |
+          lib /nologo /DEF:version_orig.def /OUT:version_orig.lib /MACHINE:X64
+          cl /nologo /std:c++17 /EHsc /O2 /MT /c mod.cpp proxy.cpp
+          link /nologo /DLL /DEF:version_exports.def mod.obj proxy.obj version_orig.lib /OUT:version.dll /SUBSYSTEM:WINDOWS
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: version-dll
+          path: src/version.dll
+          if-no-files-found: error

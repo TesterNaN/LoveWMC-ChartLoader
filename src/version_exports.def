@@ -1,0 +1,19 @@
+EXPORTS
+    LWMC_Imp
+    GetFileVersionInfoA=LWMC_GetFileVersionInfoA
+    GetFileVersionInfoW=LWMC_GetFileVersionInfoW
+    GetFileVersionInfoByHandle=LWMC_GetFileVersionInfoByHandle
+    GetFileVersionInfoExA=LWMC_GetFileVersionInfoExA
+    GetFileVersionInfoExW=LWMC_GetFileVersionInfoExW
+    GetFileVersionInfoSizeA=LWMC_GetFileVersionInfoSizeA
+    GetFileVersionInfoSizeW=LWMC_GetFileVersionInfoSizeW
+    GetFileVersionInfoSizeExA=LWMC_GetFileVersionInfoSizeExA
+    GetFileVersionInfoSizeExW=LWMC_GetFileVersionInfoSizeExW
+    VerFindFileA=LWMC_VerFindFileA
+    VerFindFileW=LWMC_VerFindFileW
+    VerInstallFileA=LWMC_VerInstallFileA
+    VerInstallFileW=LWMC_VerInstallFileW
+    VerLanguageNameA=LWMC_VerLanguageNameA
+    VerLanguageNameW=LWMC_VerLanguageNameW
+    VerQueryValueA=LWMC_VerQueryValueA
+    VerQueryValueW=LWMC_VerQueryValueW
