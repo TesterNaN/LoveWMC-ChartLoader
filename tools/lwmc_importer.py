@@ -516,7 +516,7 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("LoveWMC 自制谱导入器")
-        root.geometry("700x560")
+        root.geometry("500x520")
         cfg = load_cfg()
         self.game_var = tk.StringVar(value=cfg.get("game", ""))
         self.status_var = tk.StringVar(value="正在检测游戏目录…")
@@ -542,7 +542,7 @@ class App:
         frame = ttk.Frame(root, padding=(8, 2, 8, 0))
         frame.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(frame, columns=cols, show="headings", height=12)
-        for c, w, t in (("folder", 110, "文件夹"), ("title", 360, "曲名"), ("diffs", 60, "难度")):
+        for c, w, t in (("folder", 85, "文件夹"), ("title", 265, "曲名"), ("diffs", 60, "难度")):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor="w")
         self.tree.pack(fill="both", expand=True)
@@ -597,7 +597,7 @@ class App:
     # ---------- status ----------
     def set_status(self, path, source):
         if path:
-            self.status_var.set("已就绪：%s" % path)
+            self.status_var.set("已就绪：%s" % (source or "已检测"))
             self.status.configure(foreground="#1a7f37")
         else:
             self.status_var.set("没找到游戏目录：点「自动检测」，或手动选择 LoveWMC.exe 所在文件夹")
@@ -608,7 +608,7 @@ class App:
         if path:
             self.game_var.set(path)
             self.set_status(path, source)
-            self.logline("自动检测到游戏目录：" + path)
+            self.logline("自动检测到游戏目录（%s）" % source)
             self.refresh()
         else:
             self.set_status(None, "")
