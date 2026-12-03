@@ -536,43 +536,29 @@ class App:
         self.status = ttk.Label(root, textvariable=self.status_var, padding=(10, 0, 8, 6))
         self.status.pack(fill="x")
 
-        body = ttk.PanedWindow(root, orient="horizontal")
-        body.pack(fill="both", expand=True, padx=8)
-
-        left = ttk.Frame(body)
-        body.add(left, weight=3)
-        ttk.Label(left, text="已安装的自制曲").pack(anchor="w")
+        ttk.Label(root, text="已安装的自制曲", padding=(8, 0, 0, 0)).pack(anchor="w")
         cols = ("folder", "title", "diffs")
-        self.tree = ttk.Treeview(left, columns=cols, show="headings", height=14)
-        for c, w, t in (("folder", 130, "文件夹"), ("title", 300, "曲名"), ("diffs", 70, "难度")):
+        frame = ttk.Frame(root, padding=(8, 2, 8, 0))
+        frame.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(frame, columns=cols, show="headings", height=16)
+        for c, w, t in (("folder", 150, "文件夹"), ("title", 520, "曲名"), ("diffs", 80, "难度")):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor="w")
-        self.tree.pack(fill="both", expand=True, pady=4)
+        self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_select())
         self.tree.bind("<Double-1>", lambda e: self.open_folder())
 
-        lb = ttk.Frame(left)
-        lb.pack(fill="x")
-        ttk.Button(lb, text="打开文件夹", command=self.open_folder).pack(side="left")
-        ttk.Button(lb, text="刷新列表", command=self.refresh).pack(side="left", padx=6)
-        ttk.Button(lb, text="删除曲目", command=self.delete_song).pack(side="left")
+        bar = ttk.Frame(root, padding=(8, 6, 8, 0))
+        bar.pack(fill="x")
+        ttk.Button(bar, text="选择 .osu 文件并导入",
+                   command=self.choose_and_import).pack(side="left")
+        ttk.Button(bar, text="打开文件夹", command=self.open_folder).pack(side="left", padx=(8, 0))
+        ttk.Button(bar, text="刷新列表", command=self.refresh).pack(side="left", padx=6)
+        ttk.Button(bar, text="删除曲目", command=self.delete_song).pack(side="left")
 
-        right = ttk.Frame(body)
-        body.add(right, weight=2)
-
-        ttk.Label(right, text="导入 osu!mania 谱面").pack(anchor="w")
-        ttk.Button(right, text="选择 .osu 文件并导入",
-                   command=self.choose_and_import).pack(fill="x", pady=(8, 6), ipady=8)
-        ttk.Label(right, justify="left", foreground="#666",
-                  text=("选好文件会直接弹出难度选择窗，\n"
-                        "确定后立刻写入游戏，不再二次确认。\n\n"
-                        "同一套的多张难度可以一起选；\n"
-                        "不同音频的变速谱会分成多个选项卡，\n"
-                        "每页 = 一个曲目文件夹（编号自动分配），\n"
-                        "最多三个难度槽，难度值从左到右递增。")).pack(anchor="w")
-
-        self.log = tk.Text(root, height=7)
-        self.log.pack(fill="x", padx=8, pady=(0, 8))
+        self.log = tk.Text(root, height=8)
+        self.log.pack(fill="x", padx=8, pady=8)
+        self.logline("提示：点「选择 .osu 文件并导入」→ 在窗口里勾难度、填难度值 → 确定即写入。")
 
         if not normalize_game_dir(self.game_var.get()):
             self.detect()
