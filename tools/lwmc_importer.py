@@ -165,6 +165,27 @@ def next_numeric_folder(root, taken=None):
         i += 1
 
 
+def peak_density(note_lines):
+    """Max notes inside any 1 second window (engine drops notes past a point)."""
+    times = []
+    for line in note_lines:
+        if not line or not line[0].isdigit():
+            continue
+        try:
+            times.append(float(line.split(",")[0]))
+        except ValueError:
+            continue
+    if not times:
+        return 0
+    times.sort()
+    j, peak = 0, 0
+    for i in range(len(times)):
+        while times[i] - times[j] > 1.0:
+            j += 1
+        peak = max(peak, i - j + 1)
+    return peak
+
+
 def unique_folder(root, name):
     candidate = name
     i = 2
@@ -860,6 +881,9 @@ class App:
                 note_note = ""
                 if src_notes and n < src_notes:
                     note_note = "（源 %d，丢失 %d！）" % (src_notes, src_notes - n)
+                peak = peak_density(text.splitlines())
+                if peak > 30:
+                    note_note += "  [警告] 峰值 %d 音符/秒，超过游戏自带上限（约 24/s），可能会丢键" % peak
                 self.logline("OK %s：%s，%d 个难度（%s），%d 音符%s，音频 %s" % (
                     folder, song["name"], len(song["picks"]), versions, n, note_note,
                     audio_name or "无"))
