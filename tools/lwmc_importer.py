@@ -778,10 +778,33 @@ class App:
             self.logline("没有可导入的 .osu")
             return
 
+        # the game is 4K only: keep mania charts with CircleSize 4
+        kept, skipped = [], []
+        for p in files:
+            try:
+                m = osu_meta(p)
+            except Exception as e:
+                skipped.append((os.path.basename(p), "解析失败"))
+                continue
+            if m["mode"] != "3":
+                skipped.append((m["title"], "非 mania（mode %s）" % m["mode"]))
+            elif str(m["cs"]).rstrip(".0") != "4":
+                skipped.append((m["title"], "%s 键" % m["cs"]))
+            else:
+                kept.append((m, p))
+        if skipped:
+            self.logline("跳过 %d 张不适合的谱面：%s" % (
+                len(skipped), "、".join("%s(%s)" % (t, why) for t, why in skipped[:4])
+                + ("…" if len(skipped) > 4 else "")))
+        if not kept:
+            for d in temps:
+                shutil.rmtree(d, ignore_errors=True)
+            messagebox.showinfo("没有可用谱面", "这个包里没有 4 键 mania 谱面。")
+            return
+
         # one dialog per chart set (same title + artist)
         sets = {}
-        for p in files:
-            m = osu_meta(p)
+        for m, p in kept:
             key = (m["title"].strip().lower(), m["artist"].strip().lower())
             sets.setdefault(key, []).append((m, p))
 
