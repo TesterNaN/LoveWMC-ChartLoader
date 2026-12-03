@@ -516,7 +516,7 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("LoveWMC 自制谱导入器")
-        root.geometry("880x520")
+        root.geometry("700x560")
         cfg = load_cfg()
         self.game_var = tk.StringVar(value=cfg.get("game", ""))
         self.status_var = tk.StringVar(value="正在检测游戏目录…")
@@ -524,24 +524,25 @@ class App:
         top = ttk.Frame(root, padding=(8, 8, 8, 2))
         top.pack(fill="x")
         ttk.Label(top, text="游戏目录").pack(side="left")
-        ttk.Entry(top, textvariable=self.game_var, width=62).pack(side="left", padx=6)
-        ttk.Button(top, text="自动检测", command=self.detect).pack(side="left")
-        ttk.Button(top, text="浏览…", command=self.pick_game).pack(side="left", padx=4)
-        ttk.Button(top, text="刷新", command=self.refresh).pack(side="left")
+        ttk.Button(top, text="刷新", command=self.refresh).pack(side="right")
+        ttk.Button(top, text="浏览…", command=self.pick_game).pack(side="right", padx=4)
+        ttk.Button(top, text="自动检测", command=self.detect).pack(side="right")
+        ttk.Entry(top, textvariable=self.game_var).pack(side="left", fill="x", expand=True, padx=6)
 
+        row2 = ttk.Frame(root, padding=(8, 0, 8, 4))
+        row2.pack(fill="x")
         self.global_auto = tk.BooleanVar(value=False)
-        ttk.Checkbutton(top, text="全局自动演奏", variable=self.global_auto,
-                        command=self.apply_global_auto).pack(side="left", padx=10)
-
-        self.status = ttk.Label(root, textvariable=self.status_var, padding=(10, 0, 8, 6))
-        self.status.pack(fill="x")
+        ttk.Checkbutton(row2, text="全局自动演奏", variable=self.global_auto,
+                        command=self.apply_global_auto).pack(side="right")
+        self.status = ttk.Label(row2, textvariable=self.status_var)
+        self.status.pack(side="left", fill="x", expand=True)
 
         ttk.Label(root, text="已安装的自制曲", padding=(8, 0, 0, 0)).pack(anchor="w")
         cols = ("folder", "title", "diffs")
         frame = ttk.Frame(root, padding=(8, 2, 8, 0))
         frame.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(frame, columns=cols, show="headings", height=10)
-        for c, w, t in (("folder", 150, "文件夹"), ("title", 520, "曲名"), ("diffs", 80, "难度")):
+        self.tree = ttk.Treeview(frame, columns=cols, show="headings", height=12)
+        for c, w, t in (("folder", 110, "文件夹"), ("title", 360, "曲名"), ("diffs", 60, "难度")):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor="w")
         self.tree.pack(fill="both", expand=True)
@@ -596,7 +597,7 @@ class App:
     # ---------- status ----------
     def set_status(self, path, source):
         if path:
-            self.status_var.set("已就绪：%s（%s）" % (path, source))
+            self.status_var.set("已就绪：%s" % path)
             self.status.configure(foreground="#1a7f37")
         else:
             self.status_var.set("没找到游戏目录：点「自动检测」，或手动选择 LoveWMC.exe 所在文件夹")
