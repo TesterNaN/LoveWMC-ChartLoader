@@ -210,14 +210,26 @@ def osu_meta(path):
     dif = info["Difficulty"]
     bg = ""
     try:
+        import csv
         with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
             for line in f:
                 s = line.strip()
-                if s.startswith('0,0,"'):
-                    bg = s[5:].strip('"')
+                if not s.startswith("0,0,"):
+                    continue
+                try:
+                    row = next(csv.reader([s]))
+                except Exception:
+                    continue
+                if len(row) >= 3:
+                    bg = row[2].strip()
                     break
     except Exception:
         pass
+    if not bg:
+        for cand in ("bg.jpg", "bg.png", "background.jpg", "background.png"):
+            if os.path.isfile(os.path.join(os.path.dirname(path), cand)):
+                bg = cand
+                break
     return {
         "title": md.get("TitleUnicode") or md.get("Title") or "Unknown",
         "artist": md.get("ArtistUnicode") or md.get("Artist") or "Unknown",
@@ -512,6 +524,51 @@ class DifficultyPicker:
         return self.result_data
 
 
+def safe_extract_osz(path):
+    """Extract a .osz (zip) into a temp folder and return its path."""
+    import zipfile
+    import tempfile
+    out = tempfile.mkdtemp(prefix="lwmc_osz_")
+    try:
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                name = info.filename.replace("\\", "/")
+                if name.startswith("/") or ".." in name.split("/"):
+                    continue
+                if info.is_dir():
+                    continue
+                target = os.path.join(out, *name.split("/"))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with z.open(info) as src, open(target, "wb") as dst:
+                    dst.write(src.read())
+    except Exception:
+        return None
+    return out
+
+
+def expand_inputs(paths, log):
+    """Turn .osz archives into their extracted .osu files.
+    Returns (osu_files, temp_dirs)."""
+    osu_files, temps = [], []
+    for p in paths:
+        if p.lower().endswith(".osz"):
+            d = safe_extract_osz(p)
+            if not d:
+                log("无法解压 %s（包不完整或不是 zip）" % os.path.basename(p))
+                continue
+            temps.append(d)
+            found = []
+            for dp, _, fs in os.walk(d):
+                for f in fs:
+                    if f.lower().endswith(".osu"):
+                        found.append(os.path.join(dp, f))
+            log("解压 %s：%d 张谱面" % (os.path.basename(p), len(found)))
+            osu_files.extend(found)
+        else:
+            osu_files.append(p)
+    return osu_files, temps
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -694,14 +751,17 @@ class App:
     # ---------- import ----------
     def choose_and_import(self):
         files = filedialog.askopenfilenames(
-            title="选择 .osu（同一套的不同难度可以一起选）",
-            filetypes=[("osu 谱面", "*.osu")])
+            title="选择 .osz 谱面包或 .osu 谱面（可多选）",
+            filetypes=[("osu 谱面 / 谱面包", "*.osz *.osu"),
+                       ("谱面包 .osz", "*.osz"),
+                       ("谱面 .osu", "*.osu")])
         if files:
             self.do_import(list(files))
 
     def do_import(self, files):
         if not files:
             return
+        temps = []
         songs = self.songs_dir()
         if not songs:
             self.detect()
@@ -710,6 +770,13 @@ class App:
             messagebox.showerror("错误", "找不到游戏目录，先点「自动检测」")
             return
         os.makedirs(songs, exist_ok=True)
+
+        files, temps = expand_inputs(files, self.logline)
+        if not files:
+            for d in temps:
+                shutil.rmtree(d, ignore_errors=True)
+            self.logline("没有可导入的 .osu")
+            return
 
         # one dialog per chart set (same title + artist)
         sets = {}
@@ -764,6 +831,9 @@ class App:
                 versions = " / ".join("%s(LV%s)" % (x[1][0].get("version") or "?", x[2]) for x in song["picks"])
                 self.logline("OK %s：%s，%d 个难度（%s），%d 音符，音频 %s" % (
                     folder, song["name"], len(song["picks"]), versions, n, audio_name or "无"))
+
+        for d in temps:
+            shutil.rmtree(d, ignore_errors=True)
 
         if made:
             save_cfg({"game": self.game_var.get().strip()})

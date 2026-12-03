@@ -45,6 +45,8 @@ game\
 
 ## 快速开始：从 osu!mania 导入
 
+导入器支持直接选 `.osz` 谱面包（自动解压出谱面、音频、封面），也支持单张 `.osu`。
+
 ```bash
 # 单张谱面
 python tools/osu2lwmc.py "Some Song [4K].osu" -o "game/Mods/LoveWMC/songs/mysong/data_01.txt" \
