@@ -115,6 +115,8 @@ def convert(info, args):
     if plot:
         out.append(f"&plot:{plot}")
     if getattr(args, "speed", True):
+        if speeds and speeds[0][0] > 0:
+            out.append(f"SPEED,0.000,{speeds[0][1]:.4f}")
         for t, v in speeds:
             out.append(f"SPEED,{t:.3f},{v:.4f}")
     for n in notes:
