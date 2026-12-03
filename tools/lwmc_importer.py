@@ -202,6 +202,140 @@ def osu_meta(path):
     }
 
 
+
+# ---------------- difficulty picker ----------------
+class DifficultyPicker:
+    """Square modal: checklist of parsed difficulties (top 3/4) and the
+    three game difficulty slots (bottom 1/4).
+
+    Checking a difficulty fills the first free slot; unchecking clears the
+    slot it occupies, so the remaining slots keep their positions. At the end
+    the filled slots are compacted left and written as data_01..N.
+    """
+
+    SLOT_NAMES = ("CASUAL", "HARD", "MEGA")
+
+    def __init__(self, parent, title, items):
+        self.result = None
+        self.items = items            # [(meta, path)]
+        self.vars = []
+        self.slots = [None, None, None]   # index into items, or None
+        self.window = tk.Toplevel(parent)
+        self.window.title(title)
+        self.window.transient(parent)
+        self.window.resizable(False, False)
+        self.window.protocol("WM_DELETE_WINDOW", self.on_cancel)
+        self.window.configure(bg="#f3f3f5")
+
+        # --- top: checklist (3/4 of the height) ---
+        top = tk.Frame(self.window, bg="#f3f3f5")
+        top.place(x=10, y=10, width=580, height=430)
+        canvas = tk.Canvas(top, bg="white", highlightthickness=1,
+                           highlightbackground="#d0d0d6", bd=0)
+        bar = ttk.Scrollbar(top, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        inner = tk.Frame(canvas, bg="white")
+        canvas.create_window((0, 0), window=inner, anchor="nw", tags="inner")
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure("inner", width=e.width))
+
+        for i, (m, p) in enumerate(items):
+            var = tk.BooleanVar(value=False)
+            label = "%2d.  %-28s  %5d 音符  %s" % (
+                i + 1, m.get("version") or "(无难度名)", m.get("notes", 0), m.get("audio", ""))
+            cb = ttk.Checkbutton(inner, text=label, variable=var,
+                                 command=lambda i=i: self.on_toggle(i))
+            cb.pack(anchor="w", padx=8, pady=2)
+            self.vars.append(var)
+
+        # --- bottom: three slots ---
+        bottom = tk.Frame(self.window, bg="#f3f3f5")
+        bottom.place(x=10, y=450, width=580, height=155)
+        self.slot_labels = []
+        for i in range(3):
+            box = tk.Frame(bottom, bg="white", highlightthickness=1, highlightbackground="#d0d0d6")
+            box.place(x=i * 195, y=0, width=188, height=86)
+            tk.Label(box, text="难度槽 %d  %s" % (i + 1, self.SLOT_NAMES[i]),
+                     bg="white", fg="#777", font=("Microsoft YaHei", 9)).pack(anchor="w", padx=8, pady=(6, 0))
+            lab = tk.Label(box, text="空", bg="white", fg="#b0b0b8",
+                           font=("Microsoft YaHei", 10), wraplength=170, justify="left")
+            lab.pack(anchor="w", padx=8, pady=(2, 0))
+            self.slot_labels.append(lab)
+
+        self.hint = tk.Label(bottom, text="勾选顺序决定槽位；空槽会被跳过，按顺序压缩成 1/2/3",
+                             bg="#f3f3f5", fg="#777", font=("Microsoft YaHei", 9))
+        self.hint.place(x=0, y=92)
+
+        self.ok = ttk.Button(bottom, text="确定", command=self.on_ok, state="disabled")
+        self.ok.place(x=380, y=92, width=90)
+        ttk.Button(bottom, text="取消", command=self.on_cancel).place(x=480, y=92, width=90)
+
+        self.window.geometry("600x615")
+        self.center(parent)
+        self.window.grab_set()
+        self.window.focus_force()
+
+    def center(self, parent):
+        self.window.update_idletasks()
+        w, h = 600, 615
+        try:
+            x = parent.winfo_rootx() + (parent.winfo_width() - w) // 2
+            y = parent.winfo_rooty() + (parent.winfo_height() - h) // 2
+            self.window.geometry("%dx%d+%d+%d" % (w, h, max(x, 0), max(y, 0)))
+        except Exception:
+            pass
+
+    # ---------- selection logic ----------
+    def on_toggle(self, idx):
+        if self.vars[idx].get():
+            if idx in self.slots:
+                return
+            if None in self.slots:
+                self.slots[self.slots.index(None)] = idx
+            else:
+                self.vars[idx].set(False)
+                self.hint.configure(text="最多选三个难度，先取消一个再选")
+                self.refresh()
+                return
+        else:
+            if idx in self.slots:
+                self.slots[self.slots.index(idx)] = None
+        self.hint.configure(text="勾选顺序决定槽位；空槽会被跳过，按顺序压缩成 1/2/3")
+        self.refresh()
+
+    def refresh(self):
+        for i, lab in enumerate(self.slot_labels):
+            idx = self.slots[i]
+            if idx is None:
+                lab.configure(text="空", fg="#b0b0b8")
+            else:
+                m = self.items[idx][0]
+                lab.configure(text="%s\n%s 音符" % (m.get("version") or "(无难度名)", m.get("notes", 0)),
+                              fg="#1a1a1a")
+        filled = [i for i in self.slots if i is not None]
+        self.ok.configure(state=("normal" if filled else "disabled"))
+
+    # ---------- result ----------
+    def on_ok(self):
+        chosen = [i for i in self.slots if i is not None]
+        if not chosen:
+            return
+        self.result = [(pos + 1, self.items[idx]) for pos, idx in enumerate(chosen)]
+        self.window.grab_release()
+        self.window.destroy()
+
+    def on_cancel(self):
+        self.result = None
+        self.window.grab_release()
+        self.window.destroy()
+
+    def show(self):
+        self.window.wait_window()
+        return self.result
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -212,7 +346,6 @@ class App:
         self.lv_var = tk.StringVar(value=cfg.get("lv", "15"))
         self.folder_var = tk.StringVar()
         self.status_var = tk.StringVar(value="正在检测游戏目录…")
-        self.three_var = tk.BooleanVar(value=False)
         self.files = []
 
         top = ttk.Frame(root, padding=(8, 8, 8, 2))
@@ -267,8 +400,6 @@ class App:
         ttk.Entry(opts, textvariable=self.folder_var).grid(row=0, column=1, sticky="ew", padx=4)
         ttk.Label(opts, text="等级 lv").grid(row=1, column=0, sticky="w")
         ttk.Entry(opts, textvariable=self.lv_var, width=8).grid(row=1, column=1, sticky="w", padx=4)
-        ttk.Checkbutton(opts, text="单张谱也铺满三个难度槽", variable=self.three_var).grid(
-            row=2, column=0, columnspan=2, sticky="w")
         ttk.Label(opts, text="每个曲目 = 1 个音频 + 最多 3 个难度，多出来的难度会拆成多首",
                   foreground="#666", justify="left").grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
         opts.columnconfigure(1, weight=1)
@@ -453,62 +584,65 @@ class App:
             return
         os.makedirs(songs, exist_ok=True)
 
-        # One LoveWMC song folder = one audio file + up to three difficulty slots.
-        # Group osu difficulties by title+artist+audio, then chunk each group into
-        # folders of at most three slots.
-        groups = {}
+        # one dialog per chart set (same title + artist)
+        sets = {}
         for p in self.files:
             m = osu_meta(p)
-            key = (m["title"].strip().lower(), m["artist"].strip().lower(), m["audio"].strip().lower())
-            groups.setdefault(key, []).append((m, p))
+            key = (m["title"].strip().lower(), m["artist"].strip().lower())
+            sets.setdefault(key, []).append((m, p))
 
-        base = sanitize(self.folder_var.get().strip() or "song")
         lv = self.lv_var.get().strip() or "15"
         CRLF = chr(13) + chr(10)
         made = 0
-        part = 0
-        for key, items in groups.items():
+        for key, items in sets.items():
             items.sort(key=lambda x: x[0]["notes"])
-            chunks = [items[i:i + 3] for i in range(0, len(items), 3)]
-            for chunk in chunks:
+            title = items[0][0]["title"]
+            picker = DifficultyPicker(self.root, "选择难度 - %s" % title, items)
+            chosen = picker.show()
+            if not chosen:
+                self.logline("跳过：%s" % title)
+                continue
+
+            # a song folder holds one audio file, so split the pick by audio
+            by_audio = {}
+            for slot, (m, p) in chosen:
+                by_audio.setdefault(m.get("audio", "").strip().lower(), []).append((slot, m, p))
+
+            base = sanitize(self.folder_var.get().strip() or title)
+            part = 0
+            for audio_key, picks in by_audio.items():
                 part += 1
-                first = chunk[0]
                 folder = base if part == 1 else "%s_%d" % (base, part)
-                if part == 1 and len(groups) == 1 and not self.folder_var.get().strip():
-                    folder = sanitize(first[0]["title"])
                 dest = os.path.join(songs, folder)
                 os.makedirs(dest, exist_ok=True)
 
                 n = 0
-                slots = list(range(1, len(chunk) + 1))
-                if self.three_var.get() and len(slots) == 1:
-                    slots = [1, 2, 3]
-                for idx, slot in enumerate(slots):
-                    m, p = chunk[idx % len(chunk)]
+                first = picks[0][1]
+                for out_slot, (slot, m, p) in enumerate(picks):
                     a = argparse.Namespace(name=m["title"], composer=m["artist"], chart=m["creator"],
-                                           lv=lv, difficulty=str(slot), music="test", plot=None)
+                                           lv=lv, difficulty=str(out_slot + 1), music="test", plot=None)
                     text, n = osu2lwmc.convert(osu2lwmc.parse_osu(p), a)
-                    out = os.path.join(dest, "data_0%d.txt" % slot)
-                    with open(out, "w", encoding="utf-8", newline=CRLF) as f:
+                    with open(os.path.join(dest, "data_0%d.txt" % (out_slot + 1)), "w",
+                              encoding="utf-8", newline=CRLF) as f:
                         f.write(text)
 
-                src_dir = os.path.dirname(first[1])
-                if first[0]["audio"]:
-                    src = os.path.join(src_dir, first[0]["audio"])
+                src_dir = os.path.dirname(first[1] if False else picks[0][2])
+                if first["audio"]:
+                    src = os.path.join(src_dir, first["audio"])
                     if os.path.isfile(src):
                         shutil.copyfile(src, os.path.join(dest, "audio" + os.path.splitext(src)[1].lower()))
                     else:
-                        self.logline("警告：找不到音频 %s" % first[0]["audio"])
-                if first[0]["bg"]:
-                    src = os.path.join(src_dir, first[0]["bg"])
+                        self.logline("警告：找不到音频 %s" % first["audio"])
+                if first["bg"]:
+                    src = os.path.join(src_dir, first["bg"])
                     if os.path.isfile(src) and os.path.splitext(src)[1].lower() in (".png", ".jpg", ".jpeg"):
                         ext = ".png" if src.lower().endswith(".png") else ".jpg"
                         shutil.copyfile(src, os.path.join(dest, "bg" + ext))
 
                 made += 1
-                self.logline("OK %s：%s / %s，%d 个难度，%d 音符，音频 %s" % (
-                    folder, first[0]["title"], first[0]["artist"], len(slots), n,
-                    os.path.basename(first[0]["audio"]) or "无"))
+                versions = " / ".join((x[1].get("version") or "?") for x in picks)
+                self.logline("OK %s：%d 个难度（%s），%d 音符，音频 %s" % (
+                    folder, len(picks), versions, n, os.path.basename(first["audio"]) or "无"))
 
         if made:
             save_cfg({"game": self.game_var.get().strip(), "lv": lv})
