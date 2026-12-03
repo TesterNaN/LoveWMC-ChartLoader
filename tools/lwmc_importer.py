@@ -154,6 +154,17 @@ def detect_game_dir():
 
 
 # ---------------- osu parsing ----------------
+def next_numeric_folder(root, taken=None):
+    """First free integer folder name in the songs directory."""
+    taken = taken or set()
+    i = 1
+    while True:
+        name = str(i)
+        if name not in taken and not os.path.isdir(os.path.join(root, name)):
+            return name
+        i += 1
+
+
 def unique_folder(root, name):
     candidate = name
     i = 2
@@ -246,7 +257,8 @@ class AudioTab:
         ttk.Entry(head, textvariable=self.name_var, width=38).pack(side="left", padx=(4, 14))
         ttk.Label(head, text="文件夹").pack(side="left")
         ttk.Entry(head, textvariable=self.folder_var, width=26).pack(side="left", padx=4)
-        ttk.Button(head, text="按规则整理", command=self.apply_rule).pack(side="left")
+        ttk.Button(head, text="用数字", command=self.use_number).pack(side="left")
+        ttk.Button(head, text="用曲名", command=self.apply_rule).pack(side="left", padx=(4, 0))
 
         # --- checklist ---
         mid = ttk.Frame(self.frame)
@@ -312,6 +324,10 @@ class AudioTab:
     # ---- naming ----
     def apply_rule(self):
         self.folder_var.set(compress_folder_name(self.name_var.get()))
+
+    def use_number(self):
+        if getattr(self, "number_default", ""):
+            self.folder_var.set(self.number_default)
 
     # ---- selection ----
     def toggle(self, idx):
@@ -410,9 +426,10 @@ class AudioTab:
 class DifficultyPicker:
     """Square modal. One tab per audio file; each tab is one resulting song."""
 
-    def __init__(self, parent, title, items):
+    def __init__(self, parent, title, items, songs_dir=None):
         self.result_data = None
         self.tabs = []
+        self.songs_dir = songs_dir
         self.window = tk.Toplevel(parent)
         self.window.title(title)
         self.window.transient(parent)
@@ -433,6 +450,7 @@ class DifficultyPicker:
         outer.place(x=8, y=8, width=724, height=600)
 
         used_folders = set()
+        numeric_taken = set()
 
         def unique_default(title):
             base = compress_folder_name(title)
@@ -443,19 +461,25 @@ class DifficultyPicker:
             used_folders.add(cand.lower())
             return cand
 
+        def next_number():
+            root = self.songs_dir or "."
+            name = next_numeric_folder(root, numeric_taken)
+            numeric_taken.add(name)
+            return name
+
         if len(order) > 1:
             holder = ttk.Notebook(outer)
             holder.pack(fill="both", expand=True)
             for key in order:
                 items_a = buckets[key]
-                tab = AudioTab(holder, items_a, items_a[0][0]["title"],
-                               unique_default(items_a[0][0]["title"]))
+                tab = AudioTab(holder, items_a, items_a[0][0]["title"], next_number())
+                tab.number_default = tab.folder_var.get()
                 holder.add(tab.frame, text=(items_a[0][0].get("audio") or "无音频"))
                 self.tabs.append(tab)
         else:
             items_a = buckets[order[0]]
-            tab = AudioTab(outer, items_a, items_a[0][0]["title"],
-                           unique_default(items_a[0][0]["title"]))
+            tab = AudioTab(outer, items_a, items_a[0][0]["title"], next_number())
+            tab.number_default = tab.folder_var.get()
             tab.frame.pack(fill="both", expand=True)
             self.tabs.append(tab)
 
@@ -781,7 +805,7 @@ class App:
         for key, items in sets.items():
             items.sort(key=lambda x: x[0]["notes"])
             title = items[0][0]["title"]
-            picker = DifficultyPicker(self.root, "导入 - %s" % title, items)
+            picker = DifficultyPicker(self.root, "导入 - %s" % title, items, songs)
             plan = picker.show()
             if not plan:
                 self.logline("跳过：%s" % title)
