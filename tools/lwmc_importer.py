@@ -467,6 +467,8 @@ class DifficultyPicker:
         self.ok = ttk.Button(bar, text="确定", command=self.on_ok, state="disabled")
         self.ok.pack(side="right")
         ttk.Button(bar, text="取消", command=self.on_cancel).pack(side="right", padx=8)
+        self.speed_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bar, text="导入变速（SV）", variable=self.speed_var).pack(side="right", padx=(0, 12))
         self.summary = ttk.Label(bar, text="")
         self.summary.pack(side="left")
 
@@ -507,6 +509,7 @@ class DifficultyPicker:
         for tab in self.tabs:
             res = tab.result()
             if res:
+                res["speed"] = bool(self.speed_var.get())
                 out.append(res)
         if not out:
             return
@@ -825,12 +828,17 @@ class App:
                 os.makedirs(dest, exist_ok=True)
 
                 n = 0
+                src_notes = 0
                 first_meta, first_path = song["picks"][0][1]
+                keep_speed = bool(song.get("speed", False))
                 for out_slot, (slot, (m, p), lv) in enumerate(song["picks"]):
+                    parsed = osu2lwmc.parse_osu(p)
+                    src_notes = max(src_notes, len(parsed["HitObjects"]))
                     a = argparse.Namespace(name=song["name"], composer=m["artist"],
                                            chart=m["creator"], lv=str(lv),
-                                           difficulty=str(out_slot + 1), music="test", plot=None)
-                    text, n = osu2lwmc.convert(osu2lwmc.parse_osu(p), a)
+                                           difficulty=str(out_slot + 1), music="test", plot=None,
+                                           speed=keep_speed)
+                    text, n = osu2lwmc.convert(parsed, a)
                     out_path = os.path.join(dest, "data_0%d.txt" % (out_slot + 1))
                     with open(out_path, "w", encoding="utf-8", newline=CRLF) as f:
                         f.write(text)
@@ -852,8 +860,12 @@ class App:
 
                 made += 1
                 versions = " / ".join("%s(LV%s)" % (x[1][0].get("version") or "?", x[2]) for x in song["picks"])
-                self.logline("OK %s：%s，%d 个难度（%s），%d 音符，音频 %s" % (
-                    folder, song["name"], len(song["picks"]), versions, n, audio_name or "无"))
+                note_note = ""
+                if src_notes and n < src_notes:
+                    note_note = "（源 %d，丢失 %d！）" % (src_notes, src_notes - n)
+                self.logline("OK %s：%s，%d 个难度（%s），%d 音符%s，音频 %s，变速 %s" % (
+                    folder, song["name"], len(song["picks"]), versions, n, note_note,
+                    audio_name or "无", "开" if keep_speed else "关"))
 
         for d in temps:
             shutil.rmtree(d, ignore_errors=True)

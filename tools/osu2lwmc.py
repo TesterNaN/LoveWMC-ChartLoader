@@ -114,8 +114,9 @@ def convert(info, args):
         out.append(f"&music:{music}")
     if plot:
         out.append(f"&plot:{plot}")
-    for t, v in speeds:
-        out.append(f"SPEED,{t:.3f},{v:.4f}")
+    if getattr(args, "speed", True):
+        for t, v in speeds:
+            out.append(f"SPEED,{t:.3f},{v:.4f}")
     for n in notes:
         if len(n) == 3:
             out.append(f"{n[0]:.3f},{n[1]:.3f},{n[2]}")
