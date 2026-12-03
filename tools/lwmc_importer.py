@@ -538,11 +538,11 @@ class App:
         self.status.pack(side="left", fill="x", expand=True)
 
         ttk.Label(root, text="已安装的自制曲", padding=(8, 0, 0, 0)).pack(anchor="w")
-        cols = ("folder", "title", "diffs")
+        cols = ("folder", "title")
         frame = ttk.Frame(root, padding=(8, 2, 8, 0))
         frame.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(frame, columns=cols, show="headings", height=12)
-        for c, w, t in (("folder", 85, "文件夹"), ("title", 265, "曲名"), ("diffs", 60, "难度")):
+        for c, w, t in (("folder", 110, "文件夹"), ("title", 330, "曲名")):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor="w")
         self.tree.pack(fill="both", expand=True)
@@ -660,7 +660,7 @@ class App:
                 continue
             datas = sorted(f for f in os.listdir(p) if f.lower().startswith("data_") and f.lower().endswith(".txt"))
             hdr = read_header(os.path.join(p, datas[0])) if datas else {}
-            iid = self.tree.insert("", "end", values=(name, hdr.get("name", ""), len(datas)))
+            iid = self.tree.insert("", "end", values=(name, hdr.get("name", "")))
             if keep and name == keep:
                 self.tree.selection_set(iid)
                 self.tree.focus(iid)
