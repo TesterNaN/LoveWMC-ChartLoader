@@ -174,6 +174,15 @@ def unique_folder(root, name):
     return candidate
 
 
+def unique_folder(root, name):
+    candidate = name
+    i = 2
+    while os.path.isdir(os.path.join(root, candidate)):
+        candidate = "%s_%d" % (name, i)
+        i += 1
+    return candidate
+
+
 def sanitize(name):
     out = "".join("_" if c in BAD else c for c in name).strip(" .")
     return out or "song"
@@ -224,41 +233,24 @@ def osu_meta(path):
 
 
 # ---------------- difficulty picker ----------------
-BAD_CHARS = '<>:"/|?*'
-
-
-def compress_folder_name(title):
-    """Auto naming rule for the song folder: drop spaces, replace illegal
-    characters, collapse repeats. The display name is never touched."""
-    s = "".join("_" if c in BAD_CHARS else c for c in title)
-    s = "".join(ch for ch in s if not ch.isspace())
-    while "__" in s:
-        s = s.replace("__", "_")
-    s = s.strip(" ._")
-    return s or "song"
-
-
 class AudioTab:
     """One audio file = one game song folder = three difficulty slots."""
 
     SLOT_NAMES = ("CASUAL", "HARD", "MEGA")
     DEFAULT_LV = (10, 12, 14)
 
-    def __init__(self, parent, items, default_name, default_folder):
+    def __init__(self, parent, items, default_name, folder_id):
         self.items = items
         self.slots = [None, None, None]
         self.frame = ttk.Frame(parent)
         self.name_var = tk.StringVar(value=default_name)
-        self.folder_var = tk.StringVar(value=default_folder)
+        self.folder_id = folder_id
 
         head = ttk.Frame(self.frame)
         head.pack(fill="x", padx=8, pady=(8, 0))
         ttk.Label(head, text="歌曲名").pack(side="left")
-        ttk.Entry(head, textvariable=self.name_var, width=38).pack(side="left", padx=(4, 14))
-        ttk.Label(head, text="文件夹").pack(side="left")
-        ttk.Entry(head, textvariable=self.folder_var, width=26).pack(side="left", padx=4)
-        ttk.Button(head, text="用数字", command=self.use_number).pack(side="left")
-        ttk.Button(head, text="用曲名", command=self.apply_rule).pack(side="left", padx=(4, 0))
+        ttk.Entry(head, textvariable=self.name_var, width=44).pack(side="left", padx=4)
+        ttk.Label(head, text="文件夹 %s" % folder_id, foreground="#999").pack(side="left", padx=(12, 0))
 
         # --- checklist ---
         mid = ttk.Frame(self.frame)
@@ -320,14 +312,6 @@ class AudioTab:
                              bg="#f3f3f5" if False else "#ffffff", fg="#777",
                              font=("Microsoft YaHei", 9), anchor="w")
         self.hint.pack(fill="x", padx=10)
-
-    # ---- naming ----
-    def apply_rule(self):
-        self.folder_var.set(compress_folder_name(self.name_var.get()))
-
-    def use_number(self):
-        if getattr(self, "number_default", ""):
-            self.folder_var.set(self.number_default)
 
     # ---- selection ----
     def toggle(self, idx):
@@ -414,13 +398,8 @@ class AudioTab:
         vals = self.values()
         if not vals:
             return None
-        name = self.name_var.get().strip()
-        folder = self.folder_var.get().strip()
-        if not name:
-            name = self.items[0][0]["title"]
-        if not folder:
-            folder = compress_folder_name(name)
-        return {"name": name, "folder": folder, "picks": vals}
+        name = self.name_var.get().strip() or self.items[0][0]["title"]
+        return {"name": name, "folder": self.folder_id, "picks": vals}
 
 
 class DifficultyPicker:
@@ -449,17 +428,7 @@ class DifficultyPicker:
         outer = ttk.Frame(self.window)
         outer.place(x=8, y=8, width=724, height=600)
 
-        used_folders = set()
         numeric_taken = set()
-
-        def unique_default(title):
-            base = compress_folder_name(title)
-            cand, i = base, 2
-            while cand.lower() in used_folders:
-                cand = "%s_%d" % (base, i)
-                i += 1
-            used_folders.add(cand.lower())
-            return cand
 
         def next_number():
             root = self.songs_dir or "."
@@ -473,13 +442,11 @@ class DifficultyPicker:
             for key in order:
                 items_a = buckets[key]
                 tab = AudioTab(holder, items_a, items_a[0][0]["title"], next_number())
-                tab.number_default = tab.folder_var.get()
                 holder.add(tab.frame, text=(items_a[0][0].get("audio") or "无音频"))
                 self.tabs.append(tab)
         else:
             items_a = buckets[order[0]]
             tab = AudioTab(outer, items_a, items_a[0][0]["title"], next_number())
-            tab.number_default = tab.folder_var.get()
             tab.frame.pack(fill="both", expand=True)
             self.tabs.append(tab)
 
@@ -553,7 +520,6 @@ class App:
         cfg = load_cfg()
         self.game_var = tk.StringVar(value=cfg.get("game", ""))
         self.lv_var = tk.StringVar(value=cfg.get("lv", "15"))
-        self.folder_var = tk.StringVar()
         self.status_var = tk.StringVar(value="正在检测游戏目录…")
         self.files = []
 
@@ -605,12 +571,10 @@ class App:
 
         opts = ttk.LabelFrame(right, text="选项", padding=8)
         opts.pack(fill="x", pady=6)
-        ttk.Label(opts, text="文件夹名").grid(row=0, column=0, sticky="w")
-        ttk.Entry(opts, textvariable=self.folder_var).grid(row=0, column=1, sticky="ew", padx=4)
-        ttk.Label(opts, text="默认 lv").grid(row=1, column=0, sticky="w")
-        ttk.Entry(opts, textvariable=self.lv_var, width=8).grid(row=1, column=1, sticky="w", padx=4)
+        ttk.Label(opts, text="默认 lv").grid(row=0, column=0, sticky="w")
+        ttk.Entry(opts, textvariable=self.lv_var, width=8).grid(row=0, column=1, sticky="w", padx=4)
         ttk.Label(opts, text="每个曲目 = 1 个音频 + 最多 3 个难度，多出来的难度会拆成多首",
-                  foreground="#666", justify="left").grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+                  foreground="#666", justify="left").grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
         opts.columnconfigure(1, weight=1)
         ttk.Button(right, text="导入到游戏", command=self.do_import).pack(fill="x", pady=4)
 
@@ -728,9 +692,7 @@ class App:
         return self.tree.item(sel[0], "values")[0]
 
     def on_select(self):
-        f = self.selected()
-        if f:
-            self.folder_var.set(f)
+        pass
 
     def open_folder(self):
         f = self.selected()
@@ -774,11 +736,6 @@ class App:
                 self.file_list.insert("end", "%s [%s] %d 音符%s" % (m["title"], m["creator"], m["notes"], tag))
             except Exception as e:
                 self.file_list.insert("end", "%s (解析失败: %s)" % (os.path.basename(p), e))
-        if self.files and not self.folder_var.get().strip():
-            try:
-                self.folder_var.set(sanitize(osu_meta(self.files[0])["title"]))
-            except Exception:
-                pass
 
     def do_import(self):
         if not self.files:
