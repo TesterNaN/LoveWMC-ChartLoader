@@ -154,6 +154,15 @@ def detect_game_dir():
 
 
 # ---------------- osu parsing ----------------
+def unique_folder(root, name):
+    candidate = name
+    i = 2
+    while os.path.isdir(os.path.join(root, candidate)):
+        candidate = "%s_%d" % (name, i)
+        i += 1
+    return candidate
+
+
 def sanitize(name):
     out = "".join("_" if c in BAD else c for c in name).strip(" .")
     return out or "song"
@@ -204,35 +213,47 @@ def osu_meta(path):
 
 
 # ---------------- difficulty picker ----------------
-class DifficultyPicker:
-    """Square modal: checklist of parsed difficulties (top 3/4) and the
-    three game difficulty slots (bottom 1/4).
+BAD_CHARS = '<>:"/|?*'
 
-    Checking a difficulty fills the first free slot; unchecking clears the
-    slot it occupies, so the remaining slots keep their positions. At the end
-    the filled slots are compacted left and written as data_01..N.
-    """
+
+def compress_folder_name(title):
+    """Auto naming rule for the song folder: drop spaces, replace illegal
+    characters, collapse repeats. The display name is never touched."""
+    s = "".join("_" if c in BAD_CHARS else c for c in title)
+    s = "".join(ch for ch in s if not ch.isspace())
+    while "__" in s:
+        s = s.replace("__", "_")
+    s = s.strip(" ._")
+    return s or "song"
+
+
+class AudioTab:
+    """One audio file = one game song folder = three difficulty slots."""
 
     SLOT_NAMES = ("CASUAL", "HARD", "MEGA")
+    DEFAULT_LV = (10, 12, 14)
 
-    def __init__(self, parent, title, items):
-        self.result = None
-        self.items = items            # [(meta, path)]
-        self.vars = []
-        self.slots = [None, None, None]   # index into items, or None
-        self.window = tk.Toplevel(parent)
-        self.window.title(title)
-        self.window.transient(parent)
-        self.window.resizable(False, False)
-        self.window.protocol("WM_DELETE_WINDOW", self.on_cancel)
-        self.window.configure(bg="#f3f3f5")
+    def __init__(self, parent, items, default_name, default_folder):
+        self.items = items
+        self.slots = [None, None, None]
+        self.frame = ttk.Frame(parent)
+        self.name_var = tk.StringVar(value=default_name)
+        self.folder_var = tk.StringVar(value=default_folder)
 
-        # --- top: checklist (3/4 of the height) ---
-        top = tk.Frame(self.window, bg="#f3f3f5")
-        top.place(x=10, y=10, width=580, height=430)
-        canvas = tk.Canvas(top, bg="white", highlightthickness=1,
+        head = ttk.Frame(self.frame)
+        head.pack(fill="x", padx=8, pady=(8, 0))
+        ttk.Label(head, text="歌曲名").pack(side="left")
+        ttk.Entry(head, textvariable=self.name_var, width=38).pack(side="left", padx=(4, 14))
+        ttk.Label(head, text="文件夹").pack(side="left")
+        ttk.Entry(head, textvariable=self.folder_var, width=26).pack(side="left", padx=4)
+        ttk.Button(head, text="按规则整理", command=self.apply_rule).pack(side="left")
+
+        # --- checklist ---
+        mid = ttk.Frame(self.frame)
+        mid.pack(fill="both", expand=True, padx=8, pady=(6, 0))
+        canvas = tk.Canvas(mid, bg="white", highlightthickness=1,
                            highlightbackground="#d0d0d6", bd=0)
-        bar = ttk.Scrollbar(top, orient="vertical", command=canvas.yview)
+        bar = ttk.Scrollbar(mid, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=bar.set)
         canvas.pack(side="left", fill="both", expand=True)
         bar.pack(side="right", fill="y")
@@ -241,94 +262,69 @@ class DifficultyPicker:
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure("inner", width=e.width))
 
+        self.vars = []
         self.row_labels = []
         for i, (m, p) in enumerate(items):
             row = tk.Frame(inner, bg="white")
             row.pack(fill="x", padx=6, pady=1)
-
-            slot_lbl = tk.Label(row, text="·", width=3, bg="white", fg="#c0c0c8",
+            slot_lbl = tk.Label(row, text=".", width=3, bg="white", fg="#c0c0c8",
                                 font=("Microsoft YaHei", 10, "bold"))
             slot_lbl.pack(side="left")
-
             var = tk.BooleanVar(value=False)
-            ttk.Checkbutton(row, variable=var, command=lambda i=i: self.on_toggle(i)).pack(side="left")
-
+            ttk.Checkbutton(row, variable=var, command=lambda i=i: self.toggle(i)).pack(side="left")
             tk.Label(row, text="%2d." % (i + 1), width=4, bg="white", fg="#999",
                      font=("Consolas", 9), anchor="w").pack(side="left")
-
             tk.Label(row, text=m.get("version") or "(无难度名)", bg="white", fg="#1a1a1a",
                      font=("Microsoft YaHei", 10), anchor="w", width=18).pack(side="left")
-
             tk.Label(row, text="%5d 音符" % m.get("notes", 0), bg="white", fg="#666",
                      font=("Microsoft YaHei", 9), anchor="e", width=10).pack(side="left")
-
-            tk.Label(row, text=m.get("audio", ""), bg="white", fg="#999",
-                     font=("Microsoft YaHei", 9), anchor="w").pack(side="left", padx=(8, 0))
-
             self.vars.append(var)
             self.row_labels.append(slot_lbl)
 
-        # --- bottom: three slots, each "lv box + difficulty name" ---
-        bottom = tk.Frame(self.window, bg="#f3f3f5")
-        bottom.place(x=10, y=450, width=580, height=170)
-        self.slot_cells = []
+        # --- slots ---
+        bottom = ttk.Frame(self.frame)
+        bottom.pack(fill="x", padx=8, pady=(6, 2))
+        self.cells = []
         self.lv_vars = []
         for i in range(3):
             box = tk.Frame(bottom, bg="white", highlightthickness=1, highlightbackground="#d0d0d6")
-            box.place(x=i * 195, y=0, width=188, height=104)
-            tk.Label(box, text="难度槽 %d  %s" % (i + 1, self.SLOT_NAMES[i]),
-                     bg="white", fg="#777", font=("Microsoft YaHei", 9)).pack(anchor="w", padx=8, pady=(6, 0))
-
+            box.grid(row=0, column=i, padx=(0, 6), sticky="w")
+            tk.Label(box, text="槽 %d %s" % (i + 1, self.SLOT_NAMES[i]), bg="white", fg="#777",
+                     font=("Microsoft YaHei", 9)).pack(anchor="w", padx=8, pady=(4, 0))
             row = tk.Frame(box, bg="white")
-            row.pack(anchor="w", fill="x", padx=8, pady=(4, 0))
+            row.pack(anchor="w", padx=8, pady=(2, 4))
             lv_var = tk.StringVar(value="")
             lv_entry = ttk.Entry(row, textvariable=lv_var, width=4, justify="center",
                                  font=("Consolas", 10))
             lv_entry.pack(side="left")
             lv_var.trace_add("write", lambda *a: self.validate())
             name = tk.Label(row, text="空", bg="white", fg="#b0b0b8",
-                            font=("Microsoft YaHei", 10), wraplength=112, justify="left")
+                            font=("Microsoft YaHei", 10), wraplength=104, justify="left")
             name.pack(side="left", padx=(6, 0))
+            self.cells.append({"frame": box, "lv": lv_entry, "name": name})
             self.lv_vars.append(lv_var)
-            self.slot_cells.append({"frame": box, "lv": lv_entry, "name": name, "var": lv_var})
 
-        self.hint = tk.Label(bottom, text="勾选顺序决定槽位；难度值必须从左到右递增（如 10 < 12 < 14）",
-                             bg="#f3f3f5", fg="#777", font=("Microsoft YaHei", 9))
-        self.hint.place(x=0, y=112)
+        self.hint = tk.Label(self.frame, text="勾选难度，填难度值（从左到右严格递增）",
+                             bg="#f3f3f5" if False else "#ffffff", fg="#777",
+                             font=("Microsoft YaHei", 9), anchor="w")
+        self.hint.pack(fill="x", padx=10)
 
-        self.ok = ttk.Button(bottom, text="确定", command=self.on_ok, state="disabled")
-        self.ok.place(x=380, y=110, width=90)
-        ttk.Button(bottom, text="取消", command=self.on_cancel).place(x=480, y=110, width=90)
+    # ---- naming ----
+    def apply_rule(self):
+        self.folder_var.set(compress_folder_name(self.name_var.get()))
 
-        self.window.geometry("600x615")
-        self.center(parent)
-        self.window.grab_set()
-        self.window.focus_force()
-
-    def center(self, parent):
-        self.window.update_idletasks()
-        w, h = 600, 615
-        try:
-            x = parent.winfo_rootx() + (parent.winfo_width() - w) // 2
-            y = parent.winfo_rooty() + (parent.winfo_height() - h) // 2
-            self.window.geometry("%dx%d+%d+%d" % (w, h, max(x, 0), max(y, 0)))
-        except Exception:
-            pass
-
-    # ---------- selection logic ----------
-    DEFAULT_LV = (10, 12, 14)
-
-    def on_toggle(self, idx):
+    # ---- selection ----
+    def toggle(self, idx):
         if self.vars[idx].get():
             if idx in self.slots:
                 return
             if None in self.slots:
                 slot = self.slots.index(None)
                 self.slots[slot] = idx
-                self.lv_vars[slot].set(str(self._next_lv(slot)))
+                self.lv_vars[slot].set(str(self.next_lv(slot)))
             else:
                 self.vars[idx].set(False)
-                self.hint.configure(text="最多选三个难度，先取消一个再选", fg="#c0392b")
+                self.hint.configure(text="这个音频最多选三个难度，先取消一个", fg="#c0392b")
                 self.refresh()
                 return
         else:
@@ -336,27 +332,24 @@ class DifficultyPicker:
                 slot = self.slots.index(idx)
                 self.slots[slot] = None
                 self.lv_vars[slot].set("")
-        self.hint.configure(text="勾选顺序决定槽位；难度值必须从左到右递增（如 10 < 12 < 14）", fg="#777")
         self.refresh()
 
-    def _next_lv(self, slot):
-        """Pick a default level that keeps the row ascending."""
+    def next_lv(self, slot):
         prev = 0
         for i in range(slot):
             try:
                 prev = max(prev, int(self.lv_vars[i].get()))
             except ValueError:
                 pass
-        base = self.DEFAULT_LV[slot]
-        return max(base, prev + 1, 1)
+        return max(self.DEFAULT_LV[slot], prev + 1, 1)
 
     def refresh(self):
-        for i, lab in enumerate(getattr(self, "row_labels", [])):
+        for i, lab in enumerate(self.row_labels):
             if i in self.slots:
                 lab.configure(text=str(self.slots.index(i) + 1), fg="#1a7f37")
             else:
-                lab.configure(text="·", fg="#c0c0c8")
-        for i, cell in enumerate(self.slot_cells):
+                lab.configure(text=".", fg="#c0c0c8")
+        for i, cell in enumerate(self.cells):
             idx = self.slots[i]
             if idx is None:
                 cell["name"].configure(text="空", fg="#b0b0b8")
@@ -368,64 +361,164 @@ class DifficultyPicker:
                 cell["lv"].configure(state="normal")
         self.validate()
 
-    def slot_values(self):
-        """[(slot_no, item, lv)] for filled slots, or None when invalid."""
-        out = []
-        prev = None
+    def values(self):
+        out, prev = [], None
         for i in range(3):
             idx = self.slots[i]
             if idx is None:
                 continue
-            raw = self.lv_vars[i].get().strip()
             try:
-                lv = int(raw)
+                lv = int(self.lv_vars[i].get().strip())
             except ValueError:
                 return None
-            if lv <= 0:
-                return None
-            if prev is not None and lv <= prev:
+            if lv <= 0 or (prev is not None and lv <= prev):
                 return None
             prev = lv
             out.append((len(out) + 1, self.items[idx], lv))
         return out
 
     def validate(self):
-        vals = self.slot_values()
-        filled = [i for i in self.slots if i is not None]
-        ok = bool(filled) and vals is not None
-        self.ok.configure(state=("normal" if ok else "disabled"))
-        if not filled:
-            self.hint.configure(text="勾选顺序决定槽位；难度值必须从左到右递增（如 10 < 12 < 14）", fg="#777")
+        vals = self.values()
+        picked = [i for i in self.slots if i is not None]
+        ok = bool(picked) and vals is not None
+        if not picked:
+            self.hint.configure(text="勾选难度，填难度值（从左到右严格递增）", fg="#777")
         elif vals is None:
             self.hint.configure(text="难度值要填正整数，并且从左到右严格递增", fg="#c0392b")
         else:
             self.hint.configure(text="难度值：" + " < ".join(str(v[2]) for v in vals), fg="#1a7f37")
-        # highlight bad boxes
-        for i, cell in enumerate(self.slot_cells):
+        for i, cell in enumerate(self.cells):
             if self.slots[i] is None:
                 continue
-            bad = vals is None and self.lv_vars[i].get().strip() != ""
+            bad = vals is None
             cell["frame"].configure(highlightbackground=("#c0392b" if bad else "#d0d0d6"))
         return ok
 
-    # ---------- result ----------
-    def on_ok(self):
-        vals = self.slot_values()
+    def result(self):
+        vals = self.values()
         if not vals:
-            self.validate()
+            return None
+        name = self.name_var.get().strip()
+        folder = self.folder_var.get().strip()
+        if not name:
+            name = self.items[0][0]["title"]
+        if not folder:
+            folder = compress_folder_name(name)
+        return {"name": name, "folder": folder, "picks": vals}
+
+
+class DifficultyPicker:
+    """Square modal. One tab per audio file; each tab is one resulting song."""
+
+    def __init__(self, parent, title, items):
+        self.result_data = None
+        self.tabs = []
+        self.window = tk.Toplevel(parent)
+        self.window.title(title)
+        self.window.transient(parent)
+        self.window.resizable(False, False)
+        self.window.protocol("WM_DELETE_WINDOW", self.on_cancel)
+        self.window.configure(bg="#f3f3f5")
+
+        # group by audio, keep first-appearance order
+        order, buckets = [], {}
+        for m, p in items:
+            key = (m.get("audio") or "").strip().lower()
+            if key not in buckets:
+                buckets[key] = []
+                order.append(key)
+            buckets[key].append((m, p))
+
+        outer = ttk.Frame(self.window)
+        outer.place(x=8, y=8, width=724, height=600)
+
+        used_folders = set()
+
+        def unique_default(title):
+            base = compress_folder_name(title)
+            cand, i = base, 2
+            while cand.lower() in used_folders:
+                cand = "%s_%d" % (base, i)
+                i += 1
+            used_folders.add(cand.lower())
+            return cand
+
+        if len(order) > 1:
+            holder = ttk.Notebook(outer)
+            holder.pack(fill="both", expand=True)
+            for key in order:
+                items_a = buckets[key]
+                tab = AudioTab(holder, items_a, items_a[0][0]["title"],
+                               unique_default(items_a[0][0]["title"]))
+                holder.add(tab.frame, text=(items_a[0][0].get("audio") or "无音频"))
+                self.tabs.append(tab)
+        else:
+            items_a = buckets[order[0]]
+            tab = AudioTab(outer, items_a, items_a[0][0]["title"],
+                           unique_default(items_a[0][0]["title"]))
+            tab.frame.pack(fill="both", expand=True)
+            self.tabs.append(tab)
+
+        bar = ttk.Frame(self.window)
+        bar.place(x=8, y=614, width=724, height=40)
+        self.ok = ttk.Button(bar, text="确定", command=self.on_ok, state="disabled")
+        self.ok.pack(side="right")
+        ttk.Button(bar, text="取消", command=self.on_cancel).pack(side="right", padx=8)
+        self.summary = ttk.Label(bar, text="")
+        self.summary.pack(side="left")
+
+        for tab in self.tabs:
+            tab.lv_vars[0].trace_add("write", lambda *a: self.refresh_state())
+            tab.lv_vars[1].trace_add("write", lambda *a: self.refresh_state())
+            tab.lv_vars[2].trace_add("write", lambda *a: self.refresh_state())
+        self.refresh_state()
+
+        self.window.geometry("740x664")
+        self.center(parent)
+        self.window.grab_set()
+        self.window.focus_force()
+
+    def center(self, parent):
+        try:
+            self.window.update_idletasks()
+            w, h = 740, 664
+            x = parent.winfo_rootx() + (parent.winfo_width() - w) // 2
+            y = parent.winfo_rooty() + (parent.winfo_height() - h) // 2
+            self.window.geometry("%dx%d+%d+%d" % (w, h, max(x, 0), max(y, 0)))
+        except Exception:
+            pass
+
+    def refresh_state(self):
+        ready, parts = 0, []
+        for tab in self.tabs:
+            ok = tab.validate()
+            res = tab.result()
+            if ok and res:
+                ready += 1
+                parts.append("%s → %s（%d 档）" % (res["folder"], res["name"], len(res["picks"])))
+        self.summary.configure(text="；".join(parts))
+        self.ok.configure(state=("normal" if ready else "disabled"))
+
+    def on_ok(self):
+        out = []
+        for tab in self.tabs:
+            res = tab.result()
+            if res:
+                out.append(res)
+        if not out:
             return
-        self.result = vals          # [(slot_no, (meta, path), lv)]
+        self.result_data = out
         self.window.grab_release()
         self.window.destroy()
 
     def on_cancel(self):
-        self.result = None
+        self.result_data = None
         self.window.grab_release()
         self.window.destroy()
 
     def show(self):
         self.window.wait_window()
-        return self.result
+        return self.result_data
 
 
 class App:
@@ -688,55 +781,50 @@ class App:
         for key, items in sets.items():
             items.sort(key=lambda x: x[0]["notes"])
             title = items[0][0]["title"]
-            picker = DifficultyPicker(self.root, "选择难度 - %s" % title, items)
-            chosen = picker.show()
-            if not chosen:
+            picker = DifficultyPicker(self.root, "导入 - %s" % title, items)
+            plan = picker.show()
+            if not plan:
                 self.logline("跳过：%s" % title)
                 continue
 
-            # a song folder holds one audio file, so split the pick by audio
-            by_audio = {}
-            for slot, (m, p), lv in chosen:
-                by_audio.setdefault(m.get("audio", "").strip().lower(), []).append((slot, m, p, lv))
-
-            base = sanitize(self.folder_var.get().strip() or title)
-            part = 0
-            for audio_key, picks in by_audio.items():
-                part += 1
-                folder = base if part == 1 else "%s_%d" % (base, part)
+            for song in plan:
+                folder = unique_folder(songs, song["folder"])
                 dest = os.path.join(songs, folder)
                 os.makedirs(dest, exist_ok=True)
 
                 n = 0
-                first = picks[0][1]
-                for out_slot, (slot, m, p, lv) in enumerate(picks):
-                    a = argparse.Namespace(name=m["title"], composer=m["artist"], chart=m["creator"],
-                                           lv=str(lv), difficulty=str(out_slot + 1), music="test", plot=None)
+                first_meta, first_path = song["picks"][0][1]
+                for out_slot, (slot, (m, p), lv) in enumerate(song["picks"]):
+                    a = argparse.Namespace(name=song["name"], composer=m["artist"],
+                                           chart=m["creator"], lv=str(lv),
+                                           difficulty=str(out_slot + 1), music="test", plot=None)
                     text, n = osu2lwmc.convert(osu2lwmc.parse_osu(p), a)
-                    with open(os.path.join(dest, "data_0%d.txt" % (out_slot + 1)), "w",
-                              encoding="utf-8", newline=CRLF) as f:
+                    out_path = os.path.join(dest, "data_0%d.txt" % (out_slot + 1))
+                    with open(out_path, "w", encoding="utf-8", newline=CRLF) as f:
                         f.write(text)
 
-                src_dir = os.path.dirname(picks[0][2])
-                if first["audio"]:
-                    src = os.path.join(src_dir, first["audio"])
+                src_dir = os.path.dirname(first_path)
+                audio_name = first_meta.get("audio") or ""
+                if audio_name:
+                    src = os.path.join(src_dir, audio_name)
                     if os.path.isfile(src):
                         shutil.copyfile(src, os.path.join(dest, "audio" + os.path.splitext(src)[1].lower()))
                     else:
-                        self.logline("警告：找不到音频 %s" % first["audio"])
-                if first["bg"]:
-                    src = os.path.join(src_dir, first["bg"])
+                        self.logline("警告：找不到音频 %s" % audio_name)
+                bg_name = first_meta.get("bg") or ""
+                if bg_name:
+                    src = os.path.join(src_dir, bg_name)
                     if os.path.isfile(src) and os.path.splitext(src)[1].lower() in (".png", ".jpg", ".jpeg"):
                         ext = ".png" if src.lower().endswith(".png") else ".jpg"
                         shutil.copyfile(src, os.path.join(dest, "bg" + ext))
 
                 made += 1
-                versions = " / ".join("%s(LV%s)" % (x[1].get("version") or "?", x[3]) for x in picks)
-                self.logline("OK %s：%d 个难度（%s），%d 音符，音频 %s" % (
-                    folder, len(picks), versions, n, os.path.basename(first["audio"]) or "无"))
+                versions = " / ".join("%s(LV%s)" % (x[1][0].get("version") or "?", x[2]) for x in song["picks"])
+                self.logline("OK %s：%s，%d 个难度（%s），%d 音符，音频 %s" % (
+                    folder, song["name"], len(song["picks"]), versions, n, audio_name or "无"))
 
         if made:
-            save_cfg({"game": self.game_var.get().strip(), "lv": lv})
+            save_cfg({"game": self.game_var.get().strip(), "lv": self.lv_var.get()})
             self.refresh()
             self.logline("完成，共 %d 首。重启游戏后出现在选曲列表。" % made)
             messagebox.showinfo("完成", "导入 %d 首，重启游戏后生效。" % made)
