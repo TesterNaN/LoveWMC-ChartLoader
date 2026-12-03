@@ -519,9 +519,7 @@ class App:
         root.geometry("900x670")
         cfg = load_cfg()
         self.game_var = tk.StringVar(value=cfg.get("game", ""))
-        self.lv_var = tk.StringVar(value=cfg.get("lv", "15"))
         self.status_var = tk.StringVar(value="正在检测游戏目录…")
-        self.files = []
 
         top = ttk.Frame(root, padding=(8, 8, 8, 2))
         top.pack(fill="x")
@@ -561,22 +559,17 @@ class App:
 
         right = ttk.Frame(body)
         body.add(right, weight=2)
-        ttk.Label(right, text="导入 osu!mania 谱面").pack(anchor="w")
-        fr = ttk.Frame(right)
-        fr.pack(fill="x", pady=4)
-        ttk.Button(fr, text="选择 .osu 文件…", command=self.pick_osu).pack(side="left")
-        ttk.Button(fr, text="清空", command=self.clear_files).pack(side="left", padx=6)
-        self.file_list = tk.Listbox(right, height=9)
-        self.file_list.pack(fill="both", expand=True, pady=4)
 
-        opts = ttk.LabelFrame(right, text="选项", padding=8)
-        opts.pack(fill="x", pady=6)
-        ttk.Label(opts, text="默认 lv").grid(row=0, column=0, sticky="w")
-        ttk.Entry(opts, textvariable=self.lv_var, width=8).grid(row=0, column=1, sticky="w", padx=4)
-        ttk.Label(opts, text="每个曲目 = 1 个音频 + 最多 3 个难度，多出来的难度会拆成多首",
-                  foreground="#666", justify="left").grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        opts.columnconfigure(1, weight=1)
-        ttk.Button(right, text="导入到游戏", command=self.do_import).pack(fill="x", pady=4)
+        ttk.Label(right, text="导入 osu!mania 谱面").pack(anchor="w")
+        ttk.Button(right, text="选择 .osu 文件并导入",
+                   command=self.choose_and_import).pack(fill="x", pady=(8, 6), ipady=8)
+        ttk.Label(right, justify="left", foreground="#666",
+                  text=("选好文件会直接弹出难度选择窗，\n"
+                        "确定后立刻写入游戏，不再二次确认。\n\n"
+                        "同一套的多张难度可以一起选；\n"
+                        "不同音频的变速谱会分成多个选项卡，\n"
+                        "每页 = 一个曲目文件夹（编号自动分配），\n"
+                        "最多三个难度槽，难度值从左到右递增。")).pack(anchor="w")
 
         self.log = tk.Text(root, height=7)
         self.log.pack(fill="x", padx=8, pady=(0, 8))
@@ -670,7 +663,7 @@ class App:
         d = self.songs_dir()
         if not d:
             return
-        save_cfg({"game": self.game_var.get().strip(), "lv": self.lv_var.get()})
+        save_cfg({"game": self.game_var.get().strip()})
         self.sync_global_auto()
         if not os.path.isdir(d):
             return
@@ -711,35 +704,16 @@ class App:
             self.refresh()
 
     # ---------- import ----------
-    def pick_osu(self):
-        files = filedialog.askopenfilenames(title="选择 .osu（同一套的不同难度可一起选）",
-                                            filetypes=[("osu 谱面", "*.osu")])
-        for p in files:
-            if p not in self.files:
-                self.files.append(p)
-        self.render_files()
+    # ---------- import ----------
+    def choose_and_import(self):
+        files = filedialog.askopenfilenames(
+            title="选择 .osu（同一套的不同难度可以一起选）",
+            filetypes=[("osu 谱面", "*.osu")])
+        if files:
+            self.do_import(list(files))
 
-    def clear_files(self):
-        self.files = []
-        self.render_files()
-
-    def render_files(self):
-        self.file_list.delete(0, "end")
-        for p in self.files:
-            try:
-                m = osu_meta(p)
-                tag = ""
-                if m["mode"] != "3":
-                    tag = "  [不是 mania]"
-                elif m["cs"] not in ("4", "4.0"):
-                    tag = "  [%s 键]" % m["cs"]
-                self.file_list.insert("end", "%s [%s] %d 音符%s" % (m["title"], m["creator"], m["notes"], tag))
-            except Exception as e:
-                self.file_list.insert("end", "%s (解析失败: %s)" % (os.path.basename(p), e))
-
-    def do_import(self):
-        if not self.files:
-            messagebox.showinfo("提示", "先选 .osu 文件")
+    def do_import(self, files):
+        if not files:
             return
         songs = self.songs_dir()
         if not songs:
@@ -752,7 +726,7 @@ class App:
 
         # one dialog per chart set (same title + artist)
         sets = {}
-        for p in self.files:
+        for p in files:
             m = osu_meta(p)
             key = (m["title"].strip().lower(), m["artist"].strip().lower())
             sets.setdefault(key, []).append((m, p))
@@ -805,7 +779,7 @@ class App:
                     folder, song["name"], len(song["picks"]), versions, n, audio_name or "无"))
 
         if made:
-            save_cfg({"game": self.game_var.get().strip(), "lv": self.lv_var.get()})
+            save_cfg({"game": self.game_var.get().strip()})
             self.refresh()
             self.logline("完成，共 %d 首。重启游戏后出现在选曲列表。" % made)
             messagebox.showinfo("完成", "导入 %d 首，重启游戏后生效。" % made)
