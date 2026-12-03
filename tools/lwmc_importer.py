@@ -516,7 +516,7 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("LoveWMC 自制谱导入器")
-        root.geometry("900x670")
+        root.geometry("880x520")
         cfg = load_cfg()
         self.game_var = tk.StringVar(value=cfg.get("game", ""))
         self.status_var = tk.StringVar(value="正在检测游戏目录…")
@@ -540,7 +540,7 @@ class App:
         cols = ("folder", "title", "diffs")
         frame = ttk.Frame(root, padding=(8, 2, 8, 0))
         frame.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(frame, columns=cols, show="headings", height=16)
+        self.tree = ttk.Treeview(frame, columns=cols, show="headings", height=10)
         for c, w, t in (("folder", 150, "文件夹"), ("title", 520, "曲名"), ("diffs", 80, "难度")):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor="w")
@@ -556,7 +556,7 @@ class App:
         ttk.Button(bar, text="刷新列表", command=self.refresh).pack(side="left", padx=6)
         ttk.Button(bar, text="删除曲目", command=self.delete_song).pack(side="left")
 
-        self.log = tk.Text(root, height=8)
+        self.log = tk.Text(root, height=5)
         self.log.pack(fill="x", padx=8, pady=8)
         self.logline("提示：点「选择 .osu 文件并导入」→ 在窗口里勾难度、填难度值 → 确定即写入。")
 
