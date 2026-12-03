@@ -250,27 +250,37 @@ class DifficultyPicker:
             cb.pack(anchor="w", padx=8, pady=2)
             self.vars.append(var)
 
-        # --- bottom: three slots ---
+        # --- bottom: three slots, each "lv box + difficulty name" ---
         bottom = tk.Frame(self.window, bg="#f3f3f5")
-        bottom.place(x=10, y=450, width=580, height=155)
-        self.slot_labels = []
+        bottom.place(x=10, y=450, width=580, height=170)
+        self.slot_cells = []
+        self.lv_vars = []
         for i in range(3):
             box = tk.Frame(bottom, bg="white", highlightthickness=1, highlightbackground="#d0d0d6")
-            box.place(x=i * 195, y=0, width=188, height=86)
+            box.place(x=i * 195, y=0, width=188, height=104)
             tk.Label(box, text="难度槽 %d  %s" % (i + 1, self.SLOT_NAMES[i]),
                      bg="white", fg="#777", font=("Microsoft YaHei", 9)).pack(anchor="w", padx=8, pady=(6, 0))
-            lab = tk.Label(box, text="空", bg="white", fg="#b0b0b8",
-                           font=("Microsoft YaHei", 10), wraplength=170, justify="left")
-            lab.pack(anchor="w", padx=8, pady=(2, 0))
-            self.slot_labels.append(lab)
 
-        self.hint = tk.Label(bottom, text="勾选顺序决定槽位；空槽会被跳过，按顺序压缩成 1/2/3",
+            row = tk.Frame(box, bg="white")
+            row.pack(anchor="w", fill="x", padx=8, pady=(4, 0))
+            lv_var = tk.StringVar(value="")
+            lv_entry = ttk.Entry(row, textvariable=lv_var, width=4, justify="center",
+                                 font=("Consolas", 10))
+            lv_entry.pack(side="left")
+            lv_var.trace_add("write", lambda *a: self.validate())
+            name = tk.Label(row, text="空", bg="white", fg="#b0b0b8",
+                            font=("Microsoft YaHei", 10), wraplength=112, justify="left")
+            name.pack(side="left", padx=(6, 0))
+            self.lv_vars.append(lv_var)
+            self.slot_cells.append({"frame": box, "lv": lv_entry, "name": name, "var": lv_var})
+
+        self.hint = tk.Label(bottom, text="勾选顺序决定槽位；难度值必须从左到右递增（如 10 < 12 < 14）",
                              bg="#f3f3f5", fg="#777", font=("Microsoft YaHei", 9))
-        self.hint.place(x=0, y=92)
+        self.hint.place(x=0, y=112)
 
         self.ok = ttk.Button(bottom, text="确定", command=self.on_ok, state="disabled")
-        self.ok.place(x=380, y=92, width=90)
-        ttk.Button(bottom, text="取消", command=self.on_cancel).place(x=480, y=92, width=90)
+        self.ok.place(x=380, y=110, width=90)
+        ttk.Button(bottom, text="取消", command=self.on_cancel).place(x=480, y=110, width=90)
 
         self.window.geometry("600x615")
         self.center(parent)
@@ -288,41 +298,100 @@ class DifficultyPicker:
             pass
 
     # ---------- selection logic ----------
+    DEFAULT_LV = (10, 12, 14)
+
     def on_toggle(self, idx):
         if self.vars[idx].get():
             if idx in self.slots:
                 return
             if None in self.slots:
-                self.slots[self.slots.index(None)] = idx
+                slot = self.slots.index(None)
+                self.slots[slot] = idx
+                self.lv_vars[slot].set(str(self._next_lv(slot)))
             else:
                 self.vars[idx].set(False)
-                self.hint.configure(text="最多选三个难度，先取消一个再选")
+                self.hint.configure(text="最多选三个难度，先取消一个再选", fg="#c0392b")
                 self.refresh()
                 return
         else:
             if idx in self.slots:
-                self.slots[self.slots.index(idx)] = None
-        self.hint.configure(text="勾选顺序决定槽位；空槽会被跳过，按顺序压缩成 1/2/3")
+                slot = self.slots.index(idx)
+                self.slots[slot] = None
+                self.lv_vars[slot].set("")
+        self.hint.configure(text="勾选顺序决定槽位；难度值必须从左到右递增（如 10 < 12 < 14）", fg="#777")
         self.refresh()
 
+    def _next_lv(self, slot):
+        """Pick a default level that keeps the row ascending."""
+        prev = 0
+        for i in range(slot):
+            try:
+                prev = max(prev, int(self.lv_vars[i].get()))
+            except ValueError:
+                pass
+        base = self.DEFAULT_LV[slot]
+        return max(base, prev + 1, 1)
+
     def refresh(self):
-        for i, lab in enumerate(self.slot_labels):
+        for i, cell in enumerate(self.slot_cells):
             idx = self.slots[i]
             if idx is None:
-                lab.configure(text="空", fg="#b0b0b8")
+                cell["name"].configure(text="空", fg="#b0b0b8")
+                cell["lv"].configure(state="disabled")
+                cell["frame"].configure(highlightbackground="#d0d0d6")
             else:
                 m = self.items[idx][0]
-                lab.configure(text="%s\n%s 音符" % (m.get("version") or "(无难度名)", m.get("notes", 0)),
-                              fg="#1a1a1a")
+                cell["name"].configure(text=m.get("version") or "(无难度名)", fg="#1a1a1a")
+                cell["lv"].configure(state="normal")
+        self.validate()
+
+    def slot_values(self):
+        """[(slot_no, item, lv)] for filled slots, or None when invalid."""
+        out = []
+        prev = None
+        for i in range(3):
+            idx = self.slots[i]
+            if idx is None:
+                continue
+            raw = self.lv_vars[i].get().strip()
+            try:
+                lv = int(raw)
+            except ValueError:
+                return None
+            if lv <= 0:
+                return None
+            if prev is not None and lv <= prev:
+                return None
+            prev = lv
+            out.append((len(out) + 1, self.items[idx], lv))
+        return out
+
+    def validate(self):
+        vals = self.slot_values()
         filled = [i for i in self.slots if i is not None]
-        self.ok.configure(state=("normal" if filled else "disabled"))
+        ok = bool(filled) and vals is not None
+        self.ok.configure(state=("normal" if ok else "disabled"))
+        if not filled:
+            self.hint.configure(text="勾选顺序决定槽位；难度值必须从左到右递增（如 10 < 12 < 14）", fg="#777")
+        elif vals is None:
+            self.hint.configure(text="难度值要填正整数，并且从左到右严格递增", fg="#c0392b")
+        else:
+            self.hint.configure(text="难度值：" + " < ".join(str(v[2]) for v in vals), fg="#1a7f37")
+        # highlight bad boxes
+        for i, cell in enumerate(self.slot_cells):
+            if self.slots[i] is None:
+                continue
+            bad = vals is None and self.lv_vars[i].get().strip() != ""
+            cell["frame"].configure(highlightbackground=("#c0392b" if bad else "#d0d0d6"))
+        return ok
 
     # ---------- result ----------
     def on_ok(self):
-        chosen = [i for i in self.slots if i is not None]
-        if not chosen:
+        vals = self.slot_values()
+        if not vals:
+            self.validate()
             return
-        self.result = [(pos + 1, self.items[idx]) for pos, idx in enumerate(chosen)]
+        self.result = vals          # [(slot_no, (meta, path), lv)]
         self.window.grab_release()
         self.window.destroy()
 
@@ -398,7 +467,7 @@ class App:
         opts.pack(fill="x", pady=6)
         ttk.Label(opts, text="文件夹名").grid(row=0, column=0, sticky="w")
         ttk.Entry(opts, textvariable=self.folder_var).grid(row=0, column=1, sticky="ew", padx=4)
-        ttk.Label(opts, text="等级 lv").grid(row=1, column=0, sticky="w")
+        ttk.Label(opts, text="默认 lv").grid(row=1, column=0, sticky="w")
         ttk.Entry(opts, textvariable=self.lv_var, width=8).grid(row=1, column=1, sticky="w", padx=4)
         ttk.Label(opts, text="每个曲目 = 1 个音频 + 最多 3 个难度，多出来的难度会拆成多首",
                   foreground="#666", justify="left").grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
@@ -591,7 +660,6 @@ class App:
             key = (m["title"].strip().lower(), m["artist"].strip().lower())
             sets.setdefault(key, []).append((m, p))
 
-        lv = self.lv_var.get().strip() or "15"
         CRLF = chr(13) + chr(10)
         made = 0
         for key, items in sets.items():
@@ -605,8 +673,8 @@ class App:
 
             # a song folder holds one audio file, so split the pick by audio
             by_audio = {}
-            for slot, (m, p) in chosen:
-                by_audio.setdefault(m.get("audio", "").strip().lower(), []).append((slot, m, p))
+            for slot, (m, p), lv in chosen:
+                by_audio.setdefault(m.get("audio", "").strip().lower(), []).append((slot, m, p, lv))
 
             base = sanitize(self.folder_var.get().strip() or title)
             part = 0
@@ -618,15 +686,15 @@ class App:
 
                 n = 0
                 first = picks[0][1]
-                for out_slot, (slot, m, p) in enumerate(picks):
+                for out_slot, (slot, m, p, lv) in enumerate(picks):
                     a = argparse.Namespace(name=m["title"], composer=m["artist"], chart=m["creator"],
-                                           lv=lv, difficulty=str(out_slot + 1), music="test", plot=None)
+                                           lv=str(lv), difficulty=str(out_slot + 1), music="test", plot=None)
                     text, n = osu2lwmc.convert(osu2lwmc.parse_osu(p), a)
                     with open(os.path.join(dest, "data_0%d.txt" % (out_slot + 1)), "w",
                               encoding="utf-8", newline=CRLF) as f:
                         f.write(text)
 
-                src_dir = os.path.dirname(first[1] if False else picks[0][2])
+                src_dir = os.path.dirname(picks[0][2])
                 if first["audio"]:
                     src = os.path.join(src_dir, first["audio"])
                     if os.path.isfile(src):
@@ -640,7 +708,7 @@ class App:
                         shutil.copyfile(src, os.path.join(dest, "bg" + ext))
 
                 made += 1
-                versions = " / ".join((x[1].get("version") or "?") for x in picks)
+                versions = " / ".join("%s(LV%s)" % (x[1].get("version") or "?", x[3]) for x in picks)
                 self.logline("OK %s：%d 个难度（%s），%d 音符，音频 %s" % (
                     folder, len(picks), versions, n, os.path.basename(first["audio"]) or "无"))
 
