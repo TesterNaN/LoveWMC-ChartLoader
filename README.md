@@ -57,7 +57,12 @@ python tools/osu2lwmc.py "Some Song [4K].osu" -o "game/Mods/LoveWMC/songs/mysong
 tools\lwmc_importer.py        （或双击根目录的 run_importer.bat）
 ```
 
-导入器可以：选 `.osu` 文件 → 自动读标题/作曲/谱师 → 转谱面 → 拷音频和封面 → 写进游戏曲目目录；左侧列表可以一键开关某首歌的自动演奏、打开文件夹、删除曲目。
+导入器可以：
+
+- **自动检测游戏目录**：读 Steam 注册表 + `libraryfolders.vdf` 找到所有 Steam 库，扫 `steamapps/common/LoveWMC*`；游戏正在运行时会直接取进程路径；手填路径时父目录/`game` 子目录都能自动纠正
+- 选 `.osu` 文件（同一套的多难度可以一起选，自动分成 CASUAL/HARD/MEGA）→ 转谱面 → 拷音频和封面 → 写进游戏曲目目录
+- 不是 mania 或不是 4 键的谱面会在列表里标出来
+- 左侧列表可以一键开关某首歌的自动演奏、打开文件夹、删除曲目
 
 ## 谱面格式
 
