@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3.2 - 2026-12-03
+
+### 格式限制
+- LoveWMC 的 `SPEED` 只有「某一刻的倍率」，没有 osu 的 kiai / 逐 note SV / 故事板滚动等概念，这类信息转不过去属于格式差异
+
+### 修复 SV（绿线）丢失
+- 之前把「继承点」的判定写成 `flag == 1`，而 osu 里绿线的 flag 是 **0**，导致所有 slider velocity 变化被丢掉，只剩 BPM 锚点的 1.0
+- 现在按 flag 判定：uninherited → 1.0，inherited → `-100 / beatLength`
+- 同一时间戳的多个点按文件顺序取最后一个（与 osu 行为一致）
+- 实测 AMARA [EASY]：92 个 timing point → 50 条 SPEED（45 BPM 锚点 + 5 个不同时间的 SV 变化），修复前只有 45 条且全是 1.0
+
+
 ## v0.3.1 - 2026-12-03
 
 ### 只导入 4 键 mania

@@ -49,21 +49,37 @@ def convert(info, args):
     music = args.music
     plot = args.plot
 
-    # timing points -> SPEED lines (SV * base scroll)
+    # timing points -> SPEED lines
+    #   uninherited (flag 1) = BPM anchor, scroll resets to 1x
+    #   inherited   (flag 0) = slider velocity, beatLength is -100/SV
     speeds = []
-    for line in info["TimingPoints"]:
+    for idx, line in enumerate(info["TimingPoints"]):
         p = line.split(",")
         if len(p) < 2:
             continue
-        t = float(p[0]) / 1000.0
-        beat_len = float(p[1])
-        if beat_len > 0:
-            # uninherited: BPM anchor, speed 1x
-            speeds.append((t, 1.0, False))
-        elif len(p) > 6 and p[6] == "1":
-            # inherited (SV): beat_len is negative percentage
-            sv = -100.0 / beat_len
-            speeds.append((t, sv, False))
+        try:
+            t = float(p[0]) / 1000.0
+            beat_len = float(p[1])
+        except ValueError:
+            continue
+        uninherited = len(p) > 6 and p[6].strip() == "1"
+        if uninherited or beat_len > 0:
+            speeds.append((t, idx, 1.0))
+        elif beat_len < 0:
+            speeds.append((t, idx, -100.0 / beat_len))
+        else:
+            speeds.append((t, idx, 1.0))
+
+    # stable by time, then drop earlier duplicates at the same timestamp
+    # (the last one in the file wins, same as osu)
+    speeds.sort(key=lambda x: (x[0], x[1]))
+    dedup = []
+    for item in speeds:
+        if dedup and dedup[-1][0] == item[0]:
+            dedup[-1] = item
+        else:
+            dedup.append(item)
+    speeds = [(t, v) for t, _i, v in dedup]
 
     notes = []
     for line in info["HitObjects"]:
@@ -98,7 +114,7 @@ def convert(info, args):
         out.append(f"&music:{music}")
     if plot:
         out.append(f"&plot:{plot}")
-    for t, v, _g in sorted(speeds):
+    for t, v in speeds:
         out.append(f"SPEED,{t:.3f},{v:.4f}")
     for n in notes:
         if len(n) == 3:
