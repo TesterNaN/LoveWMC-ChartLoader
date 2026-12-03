@@ -241,14 +241,32 @@ class DifficultyPicker:
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure("inner", width=e.width))
 
+        self.row_labels = []
         for i, (m, p) in enumerate(items):
+            row = tk.Frame(inner, bg="white")
+            row.pack(fill="x", padx=6, pady=1)
+
+            slot_lbl = tk.Label(row, text="·", width=3, bg="white", fg="#c0c0c8",
+                                font=("Microsoft YaHei", 10, "bold"))
+            slot_lbl.pack(side="left")
+
             var = tk.BooleanVar(value=False)
-            label = "%2d.  %-28s  %5d 音符  %s" % (
-                i + 1, m.get("version") or "(无难度名)", m.get("notes", 0), m.get("audio", ""))
-            cb = ttk.Checkbutton(inner, text=label, variable=var,
-                                 command=lambda i=i: self.on_toggle(i))
-            cb.pack(anchor="w", padx=8, pady=2)
+            ttk.Checkbutton(row, variable=var, command=lambda i=i: self.on_toggle(i)).pack(side="left")
+
+            tk.Label(row, text="%2d." % (i + 1), width=4, bg="white", fg="#999",
+                     font=("Consolas", 9), anchor="w").pack(side="left")
+
+            tk.Label(row, text=m.get("version") or "(无难度名)", bg="white", fg="#1a1a1a",
+                     font=("Microsoft YaHei", 10), anchor="w", width=18).pack(side="left")
+
+            tk.Label(row, text="%5d 音符" % m.get("notes", 0), bg="white", fg="#666",
+                     font=("Microsoft YaHei", 9), anchor="e", width=10).pack(side="left")
+
+            tk.Label(row, text=m.get("audio", ""), bg="white", fg="#999",
+                     font=("Microsoft YaHei", 9), anchor="w").pack(side="left", padx=(8, 0))
+
             self.vars.append(var)
+            self.row_labels.append(slot_lbl)
 
         # --- bottom: three slots, each "lv box + difficulty name" ---
         bottom = tk.Frame(self.window, bg="#f3f3f5")
@@ -333,6 +351,11 @@ class DifficultyPicker:
         return max(base, prev + 1, 1)
 
     def refresh(self):
+        for i, lab in enumerate(getattr(self, "row_labels", [])):
+            if i in self.slots:
+                lab.configure(text=str(self.slots.index(i) + 1), fg="#1a7f37")
+            else:
+                lab.configure(text="·", fg="#c0c0c8")
         for i, cell in enumerate(self.slot_cells):
             idx = self.slots[i]
             if idx is None:
