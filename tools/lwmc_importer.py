@@ -467,8 +467,6 @@ class DifficultyPicker:
         self.ok = ttk.Button(bar, text="确定", command=self.on_ok, state="disabled")
         self.ok.pack(side="right")
         ttk.Button(bar, text="取消", command=self.on_cancel).pack(side="right", padx=8)
-        self.speed_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(bar, text="导入变速（SV）", variable=self.speed_var).pack(side="right", padx=(0, 12))
         self.summary = ttk.Label(bar, text="")
         self.summary.pack(side="left")
 
@@ -509,7 +507,6 @@ class DifficultyPicker:
         for tab in self.tabs:
             res = tab.result()
             if res:
-                res["speed"] = bool(self.speed_var.get())
                 out.append(res)
         if not out:
             return
@@ -830,7 +827,7 @@ class App:
                 n = 0
                 src_notes = 0
                 first_meta, first_path = song["picks"][0][1]
-                keep_speed = bool(song.get("speed", False))
+                keep_speed = False          # SV/timing is ignored: notes only
                 for out_slot, (slot, (m, p), lv) in enumerate(song["picks"]):
                     parsed = osu2lwmc.parse_osu(p)
                     src_notes = max(src_notes, len(parsed["HitObjects"]))
@@ -863,9 +860,9 @@ class App:
                 note_note = ""
                 if src_notes and n < src_notes:
                     note_note = "（源 %d，丢失 %d！）" % (src_notes, src_notes - n)
-                self.logline("OK %s：%s，%d 个难度（%s），%d 音符%s，音频 %s，变速 %s" % (
+                self.logline("OK %s：%s，%d 个难度（%s），%d 音符%s，音频 %s" % (
                     folder, song["name"], len(song["picks"]), versions, n, note_note,
-                    audio_name or "无", "开" if keep_speed else "关"))
+                    audio_name or "无"))
 
         for d in temps:
             shutil.rmtree(d, ignore_errors=True)
