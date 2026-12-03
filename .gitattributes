@@ -8,7 +8,6 @@
 *.png binary
 *.jpg binary
 *.mp3 binary
-src export-ignore
 shots export-ignore
 .github export-ignore
 .gitattributes export-ignore

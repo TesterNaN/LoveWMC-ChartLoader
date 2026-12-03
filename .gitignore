@@ -28,3 +28,7 @@ dist_exe/
 build/
 *.spec
 LoveWMC-Importer.exe
+
+# system DLL copied by install.bat
+bin/version_orig.dll
+version_orig.dll

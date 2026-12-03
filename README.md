@@ -127,10 +127,23 @@ CI 在 `.github/workflows/build.yml`，每次 push 会编译并上传 `version.d
 - 必须从 Steam 启动（游戏需要 Steam 初始化），或保留 `steam_appid.txt`。
 - 新增曲目后需要**重启游戏**才会出现在列表里；音频/封面/开关的改动在同一进程内即时生效。
 
+## 源码
+
+`src/` 里就是完整源码，没有二进制黑盒：
+
+- `src/mod.cpp`   —— 加载器本体（代理、钩子、谱面/音频/封面）
+- `src/proxy.cpp` —— 17 个导出转发
+- `src/*.def`     —— 导出表
+- `src/build.bat` —— 一条命令编出 `version.dll`
+
+技术细节见 [docs/TECHNICAL.md](docs/TECHNICAL.md)，安全说明（这个 DLL 不联网、不碰游戏文件）
+见 [docs/SECURITY.md](docs/SECURITY.md)。
+
 ## 目录结构
 
 ```
 bin/       发布用的 DLL
+docs/      技术细节、安全说明
 src/       模组源码与构建脚本
 tools/     谱面转换、校验、导入器 GUI
 samples/   示例曲目
