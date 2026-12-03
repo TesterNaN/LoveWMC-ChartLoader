@@ -212,7 +212,6 @@ class App:
         self.lv_var = tk.StringVar(value=cfg.get("lv", "15"))
         self.folder_var = tk.StringVar()
         self.status_var = tk.StringVar(value="正在检测游戏目录…")
-        self.auto_var = tk.BooleanVar(value=False)
         self.three_var = tk.BooleanVar(value=False)
         self.files = []
 
@@ -224,6 +223,10 @@ class App:
         ttk.Button(top, text="浏览…", command=self.pick_game).pack(side="left", padx=4)
         ttk.Button(top, text="刷新", command=self.refresh).pack(side="left")
 
+        self.global_auto = tk.BooleanVar(value=False)
+        ttk.Checkbutton(top, text="全局自动演奏", variable=self.global_auto,
+                        command=self.apply_global_auto).pack(side="left", padx=10)
+
         self.status = ttk.Label(root, textvariable=self.status_var, padding=(10, 0, 8, 6))
         self.status.pack(fill="x")
 
@@ -233,19 +236,19 @@ class App:
         left = ttk.Frame(body)
         body.add(left, weight=3)
         ttk.Label(left, text="已安装的自制曲").pack(anchor="w")
-        cols = ("folder", "title", "diffs", "auto")
+        cols = ("folder", "title", "diffs")
         self.tree = ttk.Treeview(left, columns=cols, show="headings", height=14)
-        for c, w, t in (("folder", 110, "文件夹"), ("title", 250, "曲名"), ("diffs", 60, "难度"), ("auto", 70, "自动演奏")):
+        for c, w, t in (("folder", 130, "文件夹"), ("title", 300, "曲名"), ("diffs", 70, "难度")):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor="w")
         self.tree.pack(fill="both", expand=True, pady=4)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_select())
-        self.tree.bind("<Double-1>", lambda e: self.toggle_auto())
+        self.tree.bind("<Double-1>", lambda e: self.open_folder())
 
         lb = ttk.Frame(left)
         lb.pack(fill="x")
-        ttk.Button(lb, text="切换自动演奏", command=self.toggle_auto).pack(side="left")
-        ttk.Button(lb, text="打开文件夹", command=self.open_folder).pack(side="left", padx=6)
+        ttk.Button(lb, text="打开文件夹", command=self.open_folder).pack(side="left")
+        ttk.Button(lb, text="刷新列表", command=self.refresh).pack(side="left", padx=6)
         ttk.Button(lb, text="删除曲目", command=self.delete_song).pack(side="left")
 
         right = ttk.Frame(body)
@@ -264,10 +267,10 @@ class App:
         ttk.Entry(opts, textvariable=self.folder_var).grid(row=0, column=1, sticky="ew", padx=4)
         ttk.Label(opts, text="等级 lv").grid(row=1, column=0, sticky="w")
         ttk.Entry(opts, textvariable=self.lv_var, width=8).grid(row=1, column=1, sticky="w", padx=4)
-        ttk.Checkbutton(opts, text="单谱时也生成三个难度槽", variable=self.three_var).grid(
+        ttk.Checkbutton(opts, text="单张谱也铺满三个难度槽", variable=self.three_var).grid(
             row=2, column=0, columnspan=2, sticky="w")
-        ttk.Checkbutton(opts, text="导入后开启自动演奏", variable=self.auto_var).grid(
-            row=3, column=0, columnspan=2, sticky="w")
+        ttk.Label(opts, text="每个曲目 = 1 个音频 + 最多 3 个难度，多出来的难度会拆成多首",
+                  foreground="#666", justify="left").grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
         opts.columnconfigure(1, weight=1)
         ttk.Button(right, text="导入到游戏", command=self.do_import).pack(fill="x", pady=4)
 
@@ -279,6 +282,33 @@ class App:
         else:
             self.set_status(self.game_var.get(), "上次使用的目录")
         self.refresh()
+
+    # ---------- autoplay ----------
+    def autoplay_marker(self):
+        g = self.game_dir()
+        return os.path.join(g, "Mods", "LoveWMC", "autoplay_all.txt") if g else ""
+
+    def apply_global_auto(self):
+        p = self.autoplay_marker()
+        if not p:
+            return
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            if self.global_auto.get():
+                open(p, "w").close()
+                self.logline("全局自动演奏：开启（所有曲目）")
+            elif os.path.exists(p):
+                os.remove(p)
+                self.logline("全局自动演奏：关闭")
+        except Exception as e:
+            self.logline("切换全局自动演奏失败：%s" % e)
+
+    def sync_global_auto(self):
+        p = self.autoplay_marker()
+        try:
+            self.global_auto.set(bool(p) and os.path.exists(p))
+        except Exception:
+            pass
 
     # ---------- status ----------
     def set_status(self, path, source):
@@ -337,6 +367,7 @@ class App:
         if not d:
             return
         save_cfg({"game": self.game_var.get().strip(), "lv": self.lv_var.get()})
+        self.sync_global_auto()
         if not os.path.isdir(d):
             return
         for name in sorted(os.listdir(d)):
@@ -345,8 +376,7 @@ class App:
                 continue
             datas = sorted(f for f in os.listdir(p) if f.lower().startswith("data_") and f.lower().endswith(".txt"))
             hdr = read_header(os.path.join(p, datas[0])) if datas else {}
-            auto = "开" if os.path.exists(os.path.join(p, "autoplay.txt")) else ""
-            iid = self.tree.insert("", "end", values=(name, hdr.get("name", ""), len(datas), auto))
+            iid = self.tree.insert("", "end", values=(name, hdr.get("name", ""), len(datas)))
             if keep and name == keep:
                 self.tree.selection_set(iid)
                 self.tree.focus(iid)
@@ -361,21 +391,6 @@ class App:
         f = self.selected()
         if f:
             self.folder_var.set(f)
-
-    def toggle_auto(self):
-        f = self.selected()
-        d = self.songs_dir()
-        if not f or not d:
-            messagebox.showinfo("提示", "先选一首曲子")
-            return
-        p = os.path.join(d, f, "autoplay.txt")
-        if os.path.exists(p):
-            os.remove(p)
-            self.logline("自动演奏：关闭 " + f)
-        else:
-            open(p, "w").close()
-            self.logline("自动演奏：开启 " + f)
-        self.refresh()
 
     def open_folder(self):
         f = self.selected()
@@ -438,56 +453,62 @@ class App:
             return
         os.makedirs(songs, exist_ok=True)
 
-        # group by set: same title+artist becomes one folder, one slot per difficulty
+        # One LoveWMC song folder = one audio file + up to three difficulty slots.
+        # Group osu difficulties by title+artist+audio, then chunk each group into
+        # folders of at most three slots.
         groups = {}
         for p in self.files:
             m = osu_meta(p)
-            key = (m["title"].strip().lower(), m["artist"].strip().lower())
+            key = (m["title"].strip().lower(), m["artist"].strip().lower(), m["audio"].strip().lower())
             groups.setdefault(key, []).append((m, p))
 
         base = sanitize(self.folder_var.get().strip() or "song")
         lv = self.lv_var.get().strip() or "15"
+        CRLF = chr(13) + chr(10)
         made = 0
-        for gi, (key, items) in enumerate(groups.items()):
+        part = 0
+        for key, items in groups.items():
             items.sort(key=lambda x: x[0]["notes"])
-            folder = base if gi == 0 else "%s_%d" % (base, gi + 1)
-            if len(groups) == 1 and len(items) > 1 and not self.folder_var.get().strip():
-                folder = sanitize(items[0][0]["title"])
-            dest = os.path.join(songs, folder)
-            os.makedirs(dest, exist_ok=True)
+            chunks = [items[i:i + 3] for i in range(0, len(items), 3)]
+            for chunk in chunks:
+                part += 1
+                first = chunk[0]
+                folder = base if part == 1 else "%s_%d" % (base, part)
+                if part == 1 and len(groups) == 1 and not self.folder_var.get().strip():
+                    folder = sanitize(first[0]["title"])
+                dest = os.path.join(songs, folder)
+                os.makedirs(dest, exist_ok=True)
 
-            slots = list(range(1, min(len(items), 3) + 1))
-            if self.three_var.get() and len(slots) == 1:
-                slots = [1, 2, 3]
-            first = items[0]
-            n = 0
-            for idx, slot in enumerate(slots):
-                m, p = items[idx % len(items)]
-                a = argparse.Namespace(name=m["title"], composer=m["artist"], chart=m["creator"],
-                                       lv=lv, difficulty=str(slot), music="test", plot=None)
-                text, n = osu2lwmc.convert(osu2lwmc.parse_osu(p), a)
-                with open(os.path.join(dest, "data_0%d.txt" % slot), "w", encoding="utf-8", newline="\r\n") as f:
-                    f.write(text)
+                n = 0
+                slots = list(range(1, len(chunk) + 1))
+                if self.three_var.get() and len(slots) == 1:
+                    slots = [1, 2, 3]
+                for idx, slot in enumerate(slots):
+                    m, p = chunk[idx % len(chunk)]
+                    a = argparse.Namespace(name=m["title"], composer=m["artist"], chart=m["creator"],
+                                           lv=lv, difficulty=str(slot), music="test", plot=None)
+                    text, n = osu2lwmc.convert(osu2lwmc.parse_osu(p), a)
+                    out = os.path.join(dest, "data_0%d.txt" % slot)
+                    with open(out, "w", encoding="utf-8", newline=CRLF) as f:
+                        f.write(text)
 
-            src_dir = os.path.dirname(first[1])
-            if first[0]["audio"]:
-                src = os.path.join(src_dir, first[0]["audio"])
-                if os.path.isfile(src):
-                    shutil.copyfile(src, os.path.join(dest, "audio" + os.path.splitext(src)[1].lower()))
-            if first[0]["bg"]:
-                src = os.path.join(src_dir, first[0]["bg"])
-                if os.path.isfile(src) and os.path.splitext(src)[1].lower() in (".png", ".jpg", ".jpeg"):
-                    ext = ".png" if src.lower().endswith(".png") else ".jpg"
-                    shutil.copyfile(src, os.path.join(dest, "bg" + ext))
-            ap = os.path.join(dest, "autoplay.txt")
-            if self.auto_var.get():
-                open(ap, "w").close()
-            elif os.path.exists(ap):
-                os.remove(ap)
+                src_dir = os.path.dirname(first[1])
+                if first[0]["audio"]:
+                    src = os.path.join(src_dir, first[0]["audio"])
+                    if os.path.isfile(src):
+                        shutil.copyfile(src, os.path.join(dest, "audio" + os.path.splitext(src)[1].lower()))
+                    else:
+                        self.logline("警告：找不到音频 %s" % first[0]["audio"])
+                if first[0]["bg"]:
+                    src = os.path.join(src_dir, first[0]["bg"])
+                    if os.path.isfile(src) and os.path.splitext(src)[1].lower() in (".png", ".jpg", ".jpeg"):
+                        ext = ".png" if src.lower().endswith(".png") else ".jpg"
+                        shutil.copyfile(src, os.path.join(dest, "bg" + ext))
 
-            made += 1
-            self.logline("OK %s：%s / %s，%d 个难度，%d 音符" % (
-                folder, first[0]["title"], first[0]["artist"], len(slots), n))
+                made += 1
+                self.logline("OK %s：%s / %s，%d 个难度，%d 音符，音频 %s" % (
+                    folder, first[0]["title"], first[0]["artist"], len(slots), n,
+                    os.path.basename(first[0]["audio"]) or "无"))
 
         if made:
             save_cfg({"game": self.game_var.get().strip(), "lv": lv})

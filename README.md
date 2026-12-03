@@ -17,7 +17,7 @@ Charts, audio and cover art are read at runtime from `Mods/LoveWMC/songs/`.
 | 曲目表合并 | 自制曲自动追加到游戏曲库，不用改 `RhyhmMusic` |
 | 导入器 GUI | `tools/lwmc_importer.py`，把 osu!mania 谱面一键转成游戏曲目 |
 | 选曲试听 | 自制曲在选曲界面有预览音频，切歌自动停 |
-| 自动演奏 | 演示用：曲目文件夹放 `autoplay.txt`，或全局开关（导入器里勾选） |
+| 自动演奏 | 演示用全局开关：`Mods/LoveWMC/autoplay_all.txt`，导入器顶部勾选 |
 
 ## 安装
 
@@ -54,7 +54,8 @@ python tools/osu2lwmc.py "Some Song [4K].osu" -o "game/Mods/LoveWMC/songs/mysong
 或者用图形界面：
 
 ```
-tools\lwmc_importer.py        （或双击根目录的 run_importer.bat）
+LoveWMC-Importer.exe       <- release 包自带，无需装 Python
+run_importer.bat           <- 有 exe 就用 exe，没有就用 tools/lwmc_importer.py
 ```
 
 导入器可以：
@@ -62,7 +63,8 @@ tools\lwmc_importer.py        （或双击根目录的 run_importer.bat）
 - **自动检测游戏目录**：读 Steam 注册表 + `libraryfolders.vdf` 找到所有 Steam 库，扫 `steamapps/common/LoveWMC*`；游戏正在运行时会直接取进程路径；手填路径时父目录/`game` 子目录都能自动纠正
 - 选 `.osu` 文件（同一套的多难度可以一起选，自动分成 CASUAL/HARD/MEGA）→ 转谱面 → 拷音频和封面 → 写进游戏曲目目录
 - 不是 mania 或不是 4 键的谱面会在列表里标出来
-- 左侧列表可以一键开关某首歌的自动演奏、打开文件夹、删除曲目
+- 每个曲目 = 1 个音频 + 最多 3 个难度槽；同一套谱里音频不同的版本（0.9x/1.1x 变速谱）会自动拆成多首，超过 3 个难度也会自动拆
+- 左侧列表可以打开文件夹、删除曲目
 
 ## 谱面格式
 

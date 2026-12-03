@@ -22,3 +22,9 @@ desktop.ini
 # runtime logs
 *.log
 Mods/
+
+# importer exe build
+dist_exe/
+build/
+*.spec
+LoveWMC-Importer.exe
