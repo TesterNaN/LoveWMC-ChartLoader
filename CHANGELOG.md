@@ -1,6 +1,6 @@
 # Changelog
 
-## 未发布
+## v0.6.3 - 2026-12-15
 
 ### 游戏更新检测
 - 插件启动时校验 `GameAssembly.dll` 与 `global-metadata.dat` 的 SHA-256，与测试版本不一致时写 `mod.log` 并通过 BepInEx 输出警告
