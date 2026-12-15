@@ -1,0 +1,1307 @@
+// LoveWMC ChartLoader - BepInEx 6 (IL2CPP) plugin.
+//
+// Port of the native version.dll mod. All il2cpp entry points and fields are
+// resolved at runtime through the il2cpp exports of GameAssembly.dll, so game
+// updates no longer need hardcoded RVAs. Hooks are 5-byte jumps into near
+// relays; displaced bytes are restored around pass-through calls.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using BepInEx;
+using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+
+[BepInPlugin("lwmc.chartloader", "LoveWMC ChartLoader", "1.0.0")]
+public class ChartLoaderPlugin : BasePlugin
+{
+    public override void Load()
+    {
+        ChartLoader.Log = Log;
+        Log.LogInfo("LoveWMC ChartLoader plugin loading");
+        try
+        {
+            ChartLoader.Boot();
+        }
+        catch (Exception e)
+        {
+            Log.LogError("boot failed: " + e);
+        }
+    }
+}
+
+internal static unsafe class ChartLoader
+{
+    internal static ManualLogSource Log;
+
+    // ---------------- native interop ----------------
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
+    static extern IntPtr LoadLibraryA(string name);
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
+    static extern IntPtr GetProcAddress(IntPtr mod, string name);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool VirtualProtect(IntPtr addr, UIntPtr size, uint protect, out uint old);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr VirtualAlloc(IntPtr addr, UIntPtr size, uint type, uint protect);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool VirtualFree(IntPtr addr, UIntPtr size, uint type);
+    [DllImport("kernel32.dll")]
+    static extern bool FlushInstructionCache(IntPtr process, IntPtr addr, UIntPtr size);
+
+    static IntPtr GA => _ga;
+    static IntPtr _ga;
+
+    static IntPtr Proc(string name) => GetProcAddress(_ga, name);
+
+    static T H<T>(string name) where T : Delegate
+    {
+        IntPtr p = Proc(name);
+        if (p == IntPtr.Zero) throw new Exception("il2cpp export missing: " + name);
+        return Marshal.GetDelegateForFunctionPointer<T>(p);
+    }
+
+    // il2cpp exports
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_domain_get();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_thread_attach(IntPtr domain);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_domain_assembly_open(IntPtr domain, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_assembly_get_image(IntPtr asm);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_class_from_name(IntPtr img, [MarshalAs(UnmanagedType.LPUTF8Str)] string ns, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_class_get_method_from_name(IntPtr cls, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int argc);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_class_get_field_from_name(IntPtr cls, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_field_get_offset(IntPtr field);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_class_get_type(IntPtr cls);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_type_get_object(IntPtr type);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_string_new_utf16(IntPtr chars, int length);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_object_new(IntPtr klass);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate uint fn_gchandle_new(IntPtr obj, int pinned);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_runtime_invoke(IntPtr method, IntPtr obj, IntPtr* args, out IntPtr exc);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_array_new(IntPtr klass, UIntPtr length);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_object_unbox(IntPtr obj);
+
+    static fn_domain_get p_domain_get;
+    static fn_thread_attach p_thread_attach;
+    static fn_domain_assembly_open p_domain_assembly_open;
+    static fn_assembly_get_image p_assembly_get_image;
+    static fn_class_from_name p_class_from_name;
+    static fn_class_get_method_from_name p_class_get_method_from_name;
+    static fn_class_get_field_from_name p_class_get_field_from_name;
+    static fn_field_get_offset p_field_get_offset;
+    static fn_class_get_type p_class_get_type;
+    static fn_type_get_object p_type_get_object;
+    static fn_string_new_utf16 p_string_new_utf16;
+    static fn_object_new p_object_new;
+    static fn_gchandle_new p_gchandle_new;
+    static fn_runtime_invoke p_runtime_invoke;
+    static fn_array_new p_array_new;
+    static fn_object_unbox p_object_unbox;
+
+    // FMOD exports
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_sys_get_format(IntPtr sys, int* rate, int* spk, int* raw);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_sys_get_master(IntPtr sys, IntPtr* group);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_group_clock(IntPtr group, ulong* hi, ulong* lo);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_sys_create_sound(IntPtr sys, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, uint mode, IntPtr exinfo, IntPtr* sound);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_sound_get_length(IntPtr sound, uint* ms, int isMs);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_sys_play_sound(IntPtr sys, IntPtr sound, IntPtr group, int paused, IntPtr* channel);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_channel_set_delay(IntPtr ch, ulong dsp, ulong stop, int stopBy);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_channel_set_paused(IntPtr ch, int paused);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_channel_stop(IntPtr ch);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_channel_is_playing(IntPtr ch, int* playing);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_channel_set_pos(IntPtr ch, uint pos, int byMs);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_studio_event_stop(IntPtr inst, int mode);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_sys_create_dsp(IntPtr sys, int type, IntPtr* dsp);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_dsp_set_int(IntPtr dsp, int idx, int val);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_dsp_set_active(IntPtr dsp, int active);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_channel_add_dsp(IntPtr ch, int idx, IntPtr dsp);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_dsp_get_param(IntPtr dsp, int idx, IntPtr* data, uint* len, IntPtr* outLen, int outLenSize);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_dsp_release(IntPtr dsp);
+
+    static pfn_sys_get_format p_get_format;
+    static pfn_sys_get_master p_get_master;
+    static pfn_group_clock p_group_clock;
+    static pfn_sys_create_sound p_create_sound;
+    static pfn_sound_get_length p_sound_length;
+    static pfn_sys_play_sound p_play_sound;
+    static pfn_channel_set_delay p_set_delay;
+    static pfn_channel_set_paused p_set_paused;
+    static pfn_channel_stop p_channel_stop;
+    static pfn_channel_is_playing p_channel_playing;
+    static pfn_channel_set_pos p_channel_setpos;
+    static pfn_studio_event_stop p_studio_stop;
+    static pfn_sys_create_dsp p_create_dsp;
+    static pfn_dsp_set_int p_dsp_set_int;
+    static pfn_dsp_set_active p_dsp_set_active;
+    static pfn_channel_add_dsp p_channel_add_dsp;
+    static pfn_dsp_get_param p_dsp_get_param;
+    static pfn_dsp_release p_dsp_release;
+
+    static T Hf<T>(IntPtr fmod, string name) where T : Delegate
+    {
+        IntPtr p = GetProcAddress(fmod, name);
+        return p == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<T>(p);
+    }
+
+    // ---------------- logging ----------------
+    static string g_logPath;
+    static readonly object g_logLock = new object();
+
+    static void FileLog(string line)
+    {
+        try
+        {
+            lock (g_logLock)
+            {
+                File.AppendAllText(g_logPath, line + "\n", Encoding.UTF8);
+            }
+        }
+        catch { }
+    }
+
+    static void L(string msg)
+    {
+        FileLog(msg);
+    }
+
+    static string ExeDir()
+    {
+        return Path.GetDirectoryName(Environment.ProcessPath ?? "");
+    }
+
+    // ---------------- patch engine ----------------
+    const int HOOK_LOAD = 0, HOOK_GETTEXT = 1, HOOK_PLAY_SCHED = 2, HOOK_PLAY_DATA_SCHED = 3,
+        HOOK_STARTTIME = 4, HOOK_STOP = 5, HOOK_PAUSE = 6, HOOK_SEEK = 7,
+        HOOK_DSP = 8, HOOK_BGMLEN = 9, HOOK_PLAYDATA = 10, HOOK_VIS = 11, HOOK_PLAYING = 12, HOOK_RGM = 13;
+
+    sealed class PatchSite
+    {
+        public IntPtr target;
+        public byte[] orig = new byte[5];
+        public IntPtr relay;
+    }
+
+    static readonly PatchSite g_loadSite = new PatchSite();
+    static readonly PatchSite g_textSite = new PatchSite();
+    static readonly PatchSite g_playSchedSite = new PatchSite();
+    static readonly PatchSite g_playDataSchedSite = new PatchSite();
+    static readonly PatchSite g_stopSite = new PatchSite();
+    static readonly PatchSite g_pauseSite = new PatchSite();
+    static readonly PatchSite g_seekSite = new PatchSite();
+    static readonly PatchSite g_startSite = new PatchSite();
+    static readonly PatchSite g_lenSite = new PatchSite();
+    static readonly PatchSite g_playDataBgmSite = new PatchSite();
+    static readonly PatchSite g_playBgmSite = new PatchSite();
+    static readonly PatchSite g_playingSite = new PatchSite();
+    static readonly PatchSite g_rgmSite = new PatchSite();
+    static readonly PatchSite g_dspSite = new PatchSite();
+    static readonly PatchSite g_visSite = new PatchSite();
+    static readonly object g_cs = new object();
+
+    static void WriteJump(IntPtr from, IntPtr to)
+    {
+        byte* p = (byte*)from;
+        uint old;
+        VirtualProtect(from, (UIntPtr)5, 0x40, out old);
+        p[0] = 0xE9;
+        long rel = (long)to - ((long)from + 5);
+        *(int*)(p + 1) = (int)rel;
+        VirtualProtect(from, (UIntPtr)5, old, out old);
+        FlushInstructionCache((IntPtr)(-1), from, (UIntPtr)5);
+    }
+
+    static void PatchTarget(PatchSite s) => WriteJump(s.target, s.relay);
+
+    static void UnpatchTarget(PatchSite s)
+    {
+        uint old;
+        VirtualProtect(s.target, (UIntPtr)5, 0x40, out old);
+        Marshal.Copy(s.orig, 0, s.target, 5);
+        VirtualProtect(s.target, (UIntPtr)5, old, out old);
+        FlushInstructionCache((IntPtr)(-1), s.target, (UIntPtr)5);
+    }
+
+    static IntPtr AllocNear(IntPtr target, byte[] code)
+    {
+        for (int i = 1; i < 8192; i++)
+        {
+            ulong delta = (ulong)i * 0x10000ul;
+            ulong t = (ulong)target;
+            ulong[] cand = { t + delta, t > delta ? t - delta : 0 };
+            foreach (ulong c in cand)
+            {
+                if (c == 0) continue;
+                IntPtr p = VirtualAlloc((IntPtr)(c & ~0xFFFul), (UIntPtr)code.Length, 0x3000, 0x40);
+                if (p == IntPtr.Zero) continue;
+                long d = (long)p - ((long)target + 5);
+                if (d >= int.MinValue && d <= int.MaxValue)
+                {
+                    Marshal.Copy(code, 0, p, code.Length);
+                    FlushInstructionCache((IntPtr)(-1), p, (UIntPtr)code.Length);
+                    return p;
+                }
+                VirtualFree(p, UIntPtr.Zero, 0x8000);
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    static IntPtr BuildRelay(IntPtr detourFn, int id, IntPtr nearHint)
+    {
+        byte[] code = new byte[56];
+        int o = 0;
+        byte[] prefix = {
+            0x9C, 0x50, 0x51, 0x52,
+            0x41, 0x50, 0x41, 0x51,
+            0x41, 0x52, 0x41, 0x53,
+            0x48, 0x89, 0xE1,
+            0xBA, 0, 0, 0, 0
+        };
+        Buffer.BlockCopy(prefix, 0, code, 0, prefix.Length);
+        Buffer.BlockCopy(BitConverter.GetBytes(id), 0, code, 16, 4);
+        o = prefix.Length;
+        code[o++] = 0x48; code[o++] = 0xB8;
+        Buffer.BlockCopy(BitConverter.GetBytes((long)detourFn), 0, code, o, 8); o += 8;
+        byte[] tail = {
+            0x48, 0x83, 0xEC, 0x28,
+            0xFF, 0xD0,
+            0x48, 0x83, 0xC4, 0x28,
+            0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58,
+            0x5A, 0x59,
+            0x48, 0x83, 0xC4, 0x08,
+            0x9D, 0xC3
+        };
+        Buffer.BlockCopy(tail, 0, code, o, tail.Length);
+        return AllocNear(nearHint, code);
+    }
+
+    static void InstallSite(PatchSite s, IntPtr target, IntPtr detourFn, int id)
+    {
+        if (target == IntPtr.Zero) { L("install: null target"); return; }
+        s.target = target;
+        Marshal.Copy(target, s.orig, 0, 5);
+        s.relay = BuildRelay(detourFn, id, target);
+        if (s.relay == IntPtr.Zero) { L("install: relay failed"); return; }
+        PatchTarget(s);
+    }
+
+    // ---------------- state ----------------
+    sealed class Entry { public string key; public string file; public IntPtr fake; public IntPtr text; }
+    sealed class Cover { public string file; public IntPtr sprite; public IntPtr tex; }
+    sealed class AudioSong { public string file; public IntPtr clip; }
+
+    static readonly Dictionary<string, Entry> g_entries = new Dictionary<string, Entry>();
+    static readonly Dictionary<IntPtr, Entry> g_fake_map = new Dictionary<IntPtr, Entry>();
+    static readonly Dictionary<IntPtr, IntPtr> g_real_text_map = new Dictionary<IntPtr, IntPtr>();
+    static readonly Dictionary<string, Cover> g_covers = new Dictionary<string, Cover>();
+    static readonly Dictionary<string, AudioSong> g_audio = new Dictionary<string, AudioSong>();
+    static readonly Dictionary<string, IntPtr> g_soundCache = new Dictionary<string, IntPtr>();
+
+    static IntPtr g_textasset_class, g_texasset_get_text_mi, g_resources_load_mi, g_donor_cached_ptr, g_type_textasset_obj;
+    static IntPtr g_byte_class, g_tex2d_class, g_tex_base_class, g_sprite_class;
+    static IntPtr m_tex_ctor2, m_loadimage, m_sprite_create3, m_tex_getw, m_tex_geth;
+    static IntPtr g_audioSettingsClass, g_audioClipClass, g_audioSourceClass, g_gameObjectClass, g_floatClass;
+    static IntPtr m_audio_dsptime;
+    static IntPtr g_mi_stop;
+    static IntPtr g_table_fake, g_table_text;
+    static string g_currentFolder = "";
+    static bool g_customActive;
+    static double g_customStartDsp;
+    static float g_customLength;
+    static IntPtr g_fmodSystem, g_customSound, g_customChannel, g_fftDsp, g_fftArr, g_intptrClass;
+    static IntPtr g_autoFieldOff, g_bgmFieldOff;
+    static bool g_autoEnabled, g_autoChecked;
+    static int g_autoLast = -1;
+    static int g_initialized, g_initializing;
+    static int g_prefetchStarted;
+    static int g_rgmOff = -1;
+    static int g_audioMgrBgmOff = -1;
+    static bool g_tableLogged, g_tableMergedLogged;
+
+    // ---------------- helpers ----------------
+    static string LowerAscii(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        foreach (char c in s) sb.Append(c >= 'A' && c <= 'Z' ? (char)(c + 32) : c);
+        return sb.ToString();
+    }
+
+    static IntPtr MakeString(string s)
+    {
+        IntPtr h = Marshal.StringToHGlobalUni(s);
+        try
+        {
+            IntPtr obj = p_string_new_utf16(h, s.Length);
+            if (obj != IntPtr.Zero) p_gchandle_new(obj, 0);
+            return obj;
+        }
+        finally { Marshal.FreeHGlobal(h); }
+    }
+
+    static IntPtr MakeFake()
+    {
+        IntPtr obj = p_object_new(g_textasset_class);
+        if (obj == IntPtr.Zero) return IntPtr.Zero;
+        *(IntPtr*)(obj + 0x10) = g_donor_cached_ptr;
+        p_gchandle_new(obj, 0);
+        return obj;
+    }
+
+    static string Il2CppStringToUtf8(IntPtr s)
+    {
+        if (s == IntPtr.Zero) return "";
+        int len = *(int*)(s + 0x10);
+        if (len <= 0) return "";
+        return Marshal.PtrToStringUni(s + 0x14, len);
+    }
+
+    static string Il2CppStringToAsciiLower(IntPtr s)
+    {
+        if (s == IntPtr.Zero) return "";
+        int len = *(int*)(s + 0x10);
+        var sb = new StringBuilder(len);
+        IntPtr p = s + 0x14;
+        for (int i = 0; i < len; i++)
+        {
+            char c = (char)(*(ushort*)(p + i * 2));
+            char ch = c < 128 ? c : '?';
+            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
+            sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    static IntPtr RawResourcesLoad(string path)
+    {
+        IntPtr pathStr = MakeString(path);
+        if (pathStr == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr* args = stackalloc IntPtr[2];
+        args[0] = pathStr;
+        args[1] = g_type_textasset_obj;
+        IntPtr exc;
+        IntPtr obj = p_runtime_invoke(g_resources_load_mi, IntPtr.Zero, args, out exc);
+        if (exc != IntPtr.Zero) return IntPtr.Zero;
+        return obj;
+    }
+
+    static string RawGetText(IntPtr textasset)
+    {
+        if (textasset == IntPtr.Zero) return "";
+        IntPtr exc;
+        IntPtr s = p_runtime_invoke(g_texasset_get_text_mi, textasset, null, out exc);
+        if (exc != IntPtr.Zero || s == IntPtr.Zero) return "";
+        return Il2CppStringToUtf8(s);
+    }
+
+    static IntPtr GetImage(string asmName)
+    {
+        IntPtr domain = p_domain_get();
+        if (domain == IntPtr.Zero) return IntPtr.Zero;
+        p_thread_attach(domain);
+        IntPtr asm = p_domain_assembly_open(domain, asmName);
+        if (asm == IntPtr.Zero) return IntPtr.Zero;
+        return p_assembly_get_image(asm);
+    }
+
+    static int BoxedInt(IntPtr method, IntPtr obj)
+    {
+        IntPtr exc;
+        IntPtr r = p_runtime_invoke(method, obj, null, out exc);
+        if (exc != IntPtr.Zero || r == IntPtr.Zero) return 0;
+        int* v = (int*)p_object_unbox(r);
+        return v != null ? *v : 0;
+    }
+
+    static int ReadFileBytes(string path, out byte[] data)
+    {
+        data = null;
+        if (!File.Exists(path)) return 0;
+        byte[] d = File.ReadAllBytes(path);
+        if (d.Length >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF)
+        {
+            byte[] t = new byte[d.Length - 3];
+            Buffer.BlockCopy(d, 3, t, 0, t.Length);
+            d = t;
+        }
+        data = d;
+        return d.Length;
+    }
+
+    // ---------------- cover ----------------
+    static IntPtr BuildSpriteFromTex(Cover c)
+    {
+        if (c == null || c.tex == IntPtr.Zero) return IntPtr.Zero;
+        int tw = BoxedInt(m_tex_getw, c.tex);
+        int th = BoxedInt(m_tex_geth, c.tex);
+        if (tw <= 0 || th <= 0) return IntPtr.Zero;
+        float* rect = stackalloc float[4];
+        rect[0] = 0f; rect[1] = 0f; rect[2] = tw; rect[3] = th;
+        float* pivot = stackalloc float[2];
+        pivot[0] = 0.5f; pivot[1] = 0.5f;
+        IntPtr* sargs = stackalloc IntPtr[3];
+        sargs[0] = c.tex; sargs[1] = (IntPtr)rect; sargs[2] = (IntPtr)pivot;
+        IntPtr exc;
+        IntPtr sprite = p_runtime_invoke(m_sprite_create3, IntPtr.Zero, sargs, out exc);
+        if (exc != IntPtr.Zero || sprite == IntPtr.Zero) return IntPtr.Zero;
+        p_gchandle_new(sprite, 0);
+        c.sprite = sprite;
+        return sprite;
+    }
+
+    static IntPtr BuildTextureFor(Cover c)
+    {
+        int len = ReadFileBytes(c.file, out byte[] bytes);
+        if (len <= 0) { L("cover: cannot read file"); return IntPtr.Zero; }
+        IntPtr arr = p_array_new(g_byte_class, (UIntPtr)bytes.Length);
+        if (arr == IntPtr.Zero) { L("cover: array alloc failed"); return IntPtr.Zero; }
+        Marshal.Copy(bytes, 0, arr + 0x20, bytes.Length);
+        IntPtr tex = p_object_new(g_tex2d_class);
+        if (tex == IntPtr.Zero) return IntPtr.Zero;
+        int w = 2, h = 2;
+        IntPtr* cargs = stackalloc IntPtr[2];
+        cargs[0] = (IntPtr)(&w); cargs[1] = (IntPtr)(&h);
+        IntPtr exc;
+        p_runtime_invoke(m_tex_ctor2, tex, cargs, out exc);
+        if (exc != IntPtr.Zero) { L("cover: Texture2D ctor failed"); return IntPtr.Zero; }
+        byte mark = 0;
+        IntPtr* largs = stackalloc IntPtr[3];
+        largs[0] = tex; largs[1] = arr; largs[2] = (IntPtr)(&mark);
+        p_runtime_invoke(m_loadimage, IntPtr.Zero, largs, out exc);
+        if (exc != IntPtr.Zero) { L("cover: LoadImage failed"); return IntPtr.Zero; }
+        int tw = BoxedInt(m_tex_getw, tex);
+        int th = BoxedInt(m_tex_geth, tex);
+        if (tw <= 0 || th <= 0) { L("cover: bad size " + tw + "x" + th); return IntPtr.Zero; }
+        p_gchandle_new(tex, 0);
+        c.tex = tex;
+        L("cover: texture " + tw + "x" + th + " for " + c.file);
+        return tex;
+    }
+
+    // ---------------- scanning ----------------
+    sealed class ModSong { public string folder, dir, cover, audio; }
+
+    static void ScanMods(List<ModSong> songs)
+    {
+        string root = Path.Combine(ExeDir(), "Mods", "LoveWMC", "songs");
+        if (!Directory.Exists(root)) return;
+        foreach (string dir in Directory.GetDirectories(root))
+        {
+            var s = new ModSong
+            {
+                folder = Path.GetFileName(dir),
+                dir = dir
+            };
+            foreach (string cn in new[] { "bg.png", "bg.jpg", "cover.png", "cover.jpg" })
+            {
+                string cand = Path.Combine(dir, cn);
+                if (File.Exists(cand)) { s.cover = cand; break; }
+            }
+            foreach (string an in new[] { "audio.wav", "audio.mp3", "audio.ogg", "audio.flac" })
+            {
+                string cand = Path.Combine(dir, an);
+                if (File.Exists(cand)) { s.audio = cand; break; }
+            }
+            songs.Add(s);
+        }
+    }
+
+    static void BuildEntries(List<ModSong> songs)
+    {
+        foreach (var song in songs)
+        {
+            for (int i = 1; i <= 10; i++)
+            {
+                string file = Path.Combine(song.dir, string.Format("data_{0:00}.txt", i));
+                if (ReadFileBytes(file, out byte[] content) == 0) continue;
+                string text = Encoding.UTF8.GetString(content);
+                var e = new Entry();
+                e.file = file;
+                e.key = LowerAscii("musicgame/" + song.folder + "/data_" + i.ToString("00"));
+                e.text = MakeString(text);
+                e.fake = MakeFake();
+                if (e.text == IntPtr.Zero || e.fake == IntPtr.Zero) continue;
+                g_entries[e.key] = e;
+                g_fake_map[e.fake] = e;
+                L("chart " + e.key + " (" + content.Length + " bytes)");
+            }
+        }
+    }
+
+    static void BuildCovers(List<ModSong> songs)
+    {
+        foreach (var song in songs)
+        {
+            if (string.IsNullOrEmpty(song.cover)) continue;
+            var c = new Cover { file = song.cover };
+            string key = LowerAscii("musicgame/" + song.folder + "/bg");
+            g_covers[key] = c;
+            L("cover: registered " + key + " -> " + song.cover);
+        }
+    }
+
+    static void BuildAudioSongs(List<ModSong> songs)
+    {
+        foreach (var song in songs)
+        {
+            if (string.IsNullOrEmpty(song.audio)) continue;
+            var a = new AudioSong { file = song.audio };
+            g_audio[LowerAscii(song.folder)] = a;
+            L("audio: registered " + song.audio);
+        }
+    }
+
+    static bool TextLooksLikeTable(IntPtr strObj)
+    {
+        if (strObj == IntPtr.Zero) return false;
+        int len = *(int*)(strObj + 0x10);
+        if (len < 9) return false;
+        IntPtr p = strObj + 0x14;
+        char[] want = { 'I', 'd', '\t', 'L', 'o', 'c', 'k', '\t' };
+        for (int i = 0; i < want.Length; i++)
+            if ((char)(*(ushort*)(p + i * 2)) != want[i]) return false;
+        return true;
+    }
+
+    static void BuildTable(List<ModSong> songs)
+    {
+        IntPtr realTable = RawResourcesLoad("RhyhmMusic");
+        string baseText = RawGetText(realTable);
+        string outText = baseText;
+        if (outText.Length > 0 && outText[outText.Length - 1] != '\n') outText += "\r\n";
+        int id = 1000;
+        foreach (var s in songs)
+        {
+            outText += id++ + "\t\t" + s.folder + "\t\t\t\r\n";
+        }
+        g_table_text = MakeString(outText);
+        g_table_fake = MakeFake();
+        if (realTable != IntPtr.Zero && g_table_text != IntPtr.Zero) g_real_text_map[realTable] = g_table_text;
+        L("table " + outText.Length + " chars, " + songs.Count + " songs");
+    }
+
+    static void ResolveFmodApis()
+    {
+        if (p_create_sound != null) return;
+        IntPtr fmod = LoadLibraryA("fmodstudio.dll");
+        if (fmod == IntPtr.Zero) { L("fmod: dll missing"); return; }
+        p_get_format = Hf<pfn_sys_get_format>(fmod, "FMOD5_System_GetSoftwareFormat");
+        p_get_master = Hf<pfn_sys_get_master>(fmod, "FMOD5_System_GetMasterChannelGroup");
+        p_group_clock = Hf<pfn_group_clock>(fmod, "FMOD5_ChannelGroup_GetDSPClock");
+        p_create_sound = Hf<pfn_sys_create_sound>(fmod, "FMOD5_System_CreateSound");
+        p_sound_length = Hf<pfn_sound_get_length>(fmod, "FMOD5_Sound_GetLength");
+        p_play_sound = Hf<pfn_sys_play_sound>(fmod, "FMOD5_System_PlaySound");
+        p_set_delay = Hf<pfn_channel_set_delay>(fmod, "FMOD5_Channel_SetDelay");
+        p_set_paused = Hf<pfn_channel_set_paused>(fmod, "FMOD5_Channel_SetPaused");
+        p_channel_stop = Hf<pfn_channel_stop>(fmod, "FMOD5_Channel_Stop");
+        p_channel_playing = Hf<pfn_channel_is_playing>(fmod, "FMOD5_Channel_IsPlaying");
+        p_channel_setpos = Hf<pfn_channel_set_pos>(fmod, "FMOD5_Channel_SetPosition");
+        p_studio_stop = Hf<pfn_studio_event_stop>(fmod, "FMOD_Studio_EventInstance_Stop");
+        p_create_dsp = Hf<pfn_sys_create_dsp>(fmod, "FMOD5_System_CreateDSPByType");
+        p_dsp_set_int = Hf<pfn_dsp_set_int>(fmod, "FMOD5_DSP_SetParameterInt");
+        p_dsp_set_active = Hf<pfn_dsp_set_active>(fmod, "FMOD5_DSP_SetActive");
+        p_channel_add_dsp = Hf<pfn_channel_add_dsp>(fmod, "FMOD5_Channel_AddDSP");
+        p_dsp_get_param = Hf<pfn_dsp_get_param>(fmod, "FMOD5_DSP_GetParameterData");
+        p_dsp_release = Hf<pfn_dsp_release>(fmod, "FMOD5_DSP_Release");
+        if (g_intptrClass == IntPtr.Zero) g_intptrClass = p_class_from_name(GetImage("mscorlib.dll"), "System", "IntPtr");
+        if (p_create_sound == null) { L("fmod: exports missing"); return; }
+        IntPtr img = GetImage("FMODUnity.dll");
+        if (img == IntPtr.Zero) { L("fmod: no FMODUnity image"); return; }
+        IntPtr cls = p_class_from_name(img, "FMODUnity", "RuntimeManager");
+        IntPtr mi = cls != IntPtr.Zero ? p_class_get_method_from_name(cls, "get_CoreSystem", 0) : IntPtr.Zero;
+        if (mi == IntPtr.Zero) { L("fmod: get_CoreSystem missing"); return; }
+        IntPtr exc;
+        IntPtr boxed = p_runtime_invoke(mi, IntPtr.Zero, null, out exc);
+        if (exc != IntPtr.Zero || boxed == IntPtr.Zero) { L("fmod: get_CoreSystem threw"); return; }
+        IntPtr raw = p_object_unbox(boxed);
+        if (raw == IntPtr.Zero) { L("fmod: unbox failed"); return; }
+        g_fmodSystem = *(IntPtr*)raw;
+        L("fmod: system " + g_fmodSystem);
+    }
+
+    // ---------------- audio ----------------
+    const double kAudioLead = 0.35;
+
+    static double CallDspTime(IntPtr audioManager)
+    {
+        if (m_audio_dsptime == IntPtr.Zero || audioManager == IntPtr.Zero) return 0.0;
+        IntPtr exc;
+        IntPtr r = p_runtime_invoke(m_audio_dsptime, audioManager, null, out exc);
+        if (exc != IntPtr.Zero || r == IntPtr.Zero) return 0.0;
+        double* v = (double*)p_object_unbox(r);
+        return v != null ? *v : 0.0;
+    }
+
+    static void StopCustomAudio()
+    {
+        if (g_fftDsp != IntPtr.Zero && p_dsp_release != null) { p_dsp_release(g_fftDsp); g_fftDsp = IntPtr.Zero; }
+        if (g_customChannel != IntPtr.Zero && p_channel_stop != null) { p_channel_stop(g_customChannel); g_customChannel = IntPtr.Zero; }
+        g_customSound = IntPtr.Zero;
+        g_customActive = false;
+    }
+
+    static string FolderFromAudioName(string nm)
+    {
+        int a = nm.IndexOf('/');
+        int b = a < 0 ? -1 : nm.IndexOf('/', a + 1);
+        if (a < 0 || b < 0) return "";
+        return LowerAscii(nm.Substring(a + 1, b - a - 1));
+    }
+
+    static void StopGameMusic(IntPtr audioManager)
+    {
+        if (audioManager == IntPtr.Zero) return;
+        IntPtr h = *(IntPtr*)(audioManager + 0x18);
+        if (h == IntPtr.Zero) return;
+        if (p_studio_stop != null) p_studio_stop(h, 0);
+        if (g_stopSite.target == IntPtr.Zero) return;
+        lock (g_cs)
+        {
+            UnpatchTarget(g_stopSite);
+            ((delegate* unmanaged<IntPtr, IntPtr, void>)g_stopSite.target)(audioManager, g_mi_stop);
+            PatchTarget(g_stopSite);
+        }
+    }
+
+    static void PrefetchProc()
+    {
+        Thread.Sleep(300);
+        if (g_fmodSystem == IntPtr.Zero) { L("prefetch: no fmod system"); return; }
+        L("prefetch: system " + g_fmodSystem + ", " + g_audio.Count + " files");
+        foreach (var kv in new List<KeyValuePair<string, AudioSong>>(g_audio))
+        {
+            string path = kv.Value.file;
+            bool have;
+            lock (g_cs) have = g_soundCache.ContainsKey(path);
+            if (have) continue;
+            long t0 = DateTime.UtcNow.Ticks;
+            IntPtr snd = IntPtr.Zero;
+            uint mode = 0x2 | 0x8 | 0x1;
+            int r = -1;
+            for (int attempt = 0; attempt < 100; attempt++)
+            {
+                r = p_create_sound(g_fmodSystem, path, mode, IntPtr.Zero, &snd);
+                if (r == 0 && snd != IntPtr.Zero) break;
+                snd = IntPtr.Zero;
+                if (attempt == 0) L("prefetch: " + path + " ret=" + r + ", retrying");
+                Thread.Sleep(100);
+            }
+            if (r == 0 && snd != IntPtr.Zero)
+            {
+                lock (g_cs) g_soundCache[path] = snd;
+            }
+            long ms = (DateTime.UtcNow.Ticks - t0) / 10000;
+            L("prefetch: " + (r == 0 ? "ok" : "fail") + " (r=" + r + ") " + path + " in " + ms + "ms");
+        }
+    }
+
+    static void StartPrefetch()
+    {
+        if (g_fmodSystem == IntPtr.Zero || p_create_sound == null) return;
+        if (Interlocked.Exchange(ref g_prefetchStarted, 1) != 0) return;
+        new Thread(PrefetchProc) { IsBackground = true }.Start();
+        L("prefetch: started");
+    }
+
+    static bool StartCustomAudio(IntPtr audioManager, bool preview, string folder)
+    {
+        ResolveFmodApis();
+        if (g_fmodSystem == IntPtr.Zero || p_create_sound == null) { L("audio: fmod unavailable"); return false; }
+        if (!g_audio.TryGetValue(folder, out AudioSong song)) return false;
+        StartPrefetch();
+        if (g_customActive) StopCustomAudio();
+        StopGameMusic(audioManager);
+        string path = song.file;
+        uint mode = 0x2 | 0x8 | 0x1;
+        IntPtr sound = IntPtr.Zero;
+        IntPtr cachedSound;
+        bool cached;
+        lock (g_cs) { cached = g_soundCache.TryGetValue(path, out cachedSound); if (!cached) cachedSound = IntPtr.Zero; }
+        if (cached)
+        {
+            sound = cachedSound;
+        }
+        else
+        {
+            int r = p_create_sound(g_fmodSystem, path, mode, IntPtr.Zero, &sound);
+            if (r != 0 || sound == IntPtr.Zero) { L("audio: createSound=" + r); return false; }
+            lock (g_cs) g_soundCache[path] = sound;
+        }
+        int rate = 48000, spk = 0, raw2 = 0;
+        if (p_get_format != null) p_get_format(g_fmodSystem, &rate, &spk, &raw2);
+        IntPtr group = IntPtr.Zero;
+        if (p_get_master != null) p_get_master(g_fmodSystem, &group);
+        ulong hi = 0, lo = 0;
+        if (p_group_clock != null && group != IntPtr.Zero) p_group_clock(group, &hi, &lo);
+        ulong startClock = lo + (ulong)(kAudioLead * rate);
+        IntPtr chan = IntPtr.Zero;
+        int pr = p_play_sound(g_fmodSystem, sound, IntPtr.Zero, 1, &chan);
+        if (pr != 0 || chan == IntPtr.Zero) { L("audio: playSound=" + pr); return false; }
+        if (preview)
+        {
+            if (p_channel_setpos != null) p_channel_setpos(chan, 30000u, 1);
+        }
+        else
+        {
+            if (p_set_delay != null) p_set_delay(chan, startClock, 0, 1);
+        }
+        if (p_set_paused != null) p_set_paused(chan, 0);
+        uint ms = 0;
+        if (p_sound_length != null) p_sound_length(sound, &ms, 1);
+        double t0 = CallDspTime(audioManager);
+        g_customSound = sound;
+        g_customChannel = chan;
+        g_customStartDsp = t0 + kAudioLead;
+        g_customLength = (float)(ms / 1000.0);
+        g_customActive = true;
+        if (!preview)
+            L("audio: playing " + path + " at clock " + startClock + " (t0 " + t0.ToString("F3") + ", len " + g_customLength.ToString("F2") + "s)");
+        return true;
+    }
+
+    // ---------------- init ----------------
+    static void ResolveIl2cpp()
+    {
+        _ga = LoadLibraryA("GameAssembly.dll");
+        if (_ga == IntPtr.Zero) throw new Exception("GameAssembly.dll not loaded");
+        p_domain_get = H<fn_domain_get>("il2cpp_domain_get");
+        p_thread_attach = H<fn_thread_attach>("il2cpp_thread_attach");
+        p_domain_assembly_open = H<fn_domain_assembly_open>("il2cpp_domain_assembly_open");
+        p_assembly_get_image = H<fn_assembly_get_image>("il2cpp_assembly_get_image");
+        p_class_from_name = H<fn_class_from_name>("il2cpp_class_from_name");
+        p_class_get_method_from_name = H<fn_class_get_method_from_name>("il2cpp_class_get_method_from_name");
+        p_class_get_field_from_name = H<fn_class_get_field_from_name>("il2cpp_class_get_field_from_name");
+        p_field_get_offset = H<fn_field_get_offset>("il2cpp_field_get_offset");
+        p_class_get_type = H<fn_class_get_type>("il2cpp_class_get_type");
+        p_type_get_object = H<fn_type_get_object>("il2cpp_type_get_object");
+        p_string_new_utf16 = H<fn_string_new_utf16>("il2cpp_string_new_utf16");
+        p_object_new = H<fn_object_new>("il2cpp_object_new");
+        p_gchandle_new = H<fn_gchandle_new>("il2cpp_gchandle_new");
+        p_runtime_invoke = H<fn_runtime_invoke>("il2cpp_runtime_invoke");
+        p_array_new = H<fn_array_new>("il2cpp_array_new");
+        p_object_unbox = H<fn_object_unbox>("il2cpp_object_unbox");
+    }
+
+    static int FieldOffset(IntPtr img, string ns, string cls, string field)
+    {
+        IntPtr c = p_class_from_name(img, ns, cls);
+        if (c == IntPtr.Zero) return -1;
+        IntPtr f = p_class_get_field_from_name(c, field);
+        if (f == IntPtr.Zero) return -1;
+        return (int)p_field_get_offset(f);
+    }
+
+    static bool InitializeMod()
+    {
+        IntPtr domain = p_domain_get();
+        if (domain == IntPtr.Zero) { L("init: no domain"); return false; }
+        p_thread_attach(domain);
+
+        IntPtr coreImg = GetImage("UnityEngine.CoreModule.dll");
+        if (coreImg == IntPtr.Zero) { L("init: no CoreModule image"); return false; }
+        g_textasset_class = p_class_from_name(coreImg, "UnityEngine", "TextAsset");
+        IntPtr resourcesClass = p_class_from_name(coreImg, "UnityEngine", "Resources");
+        if (g_textasset_class == IntPtr.Zero || resourcesClass == IntPtr.Zero) { L("init: engine classes missing"); return false; }
+
+        g_texasset_get_text_mi = p_class_get_method_from_name(g_textasset_class, "get_text", 0);
+        g_resources_load_mi = p_class_get_method_from_name(resourcesClass, "Load", 2);
+        if (g_texasset_get_text_mi == IntPtr.Zero || g_resources_load_mi == IntPtr.Zero) { L("init: methods missing"); return false; }
+        g_type_textasset_obj = p_type_get_object(p_class_get_type(g_textasset_class));
+
+        g_byte_class = p_class_from_name(GetImage("mscorlib.dll"), "System", "Byte");
+        g_tex2d_class = p_class_from_name(coreImg, "UnityEngine", "Texture2D");
+        g_tex_base_class = p_class_from_name(coreImg, "UnityEngine", "Texture");
+        g_sprite_class = p_class_from_name(coreImg, "UnityEngine", "Sprite");
+        IntPtr imgConvImg = GetImage("UnityEngine.ImageConversionModule.dll");
+        IntPtr imgConv = imgConvImg != IntPtr.Zero ? p_class_from_name(imgConvImg, "UnityEngine", "ImageConversion") : IntPtr.Zero;
+        if (g_byte_class != IntPtr.Zero && g_tex2d_class != IntPtr.Zero && g_tex_base_class != IntPtr.Zero &&
+            g_sprite_class != IntPtr.Zero && imgConv != IntPtr.Zero)
+        {
+            m_tex_ctor2 = p_class_get_method_from_name(g_tex2d_class, ".ctor", 2);
+            m_loadimage = p_class_get_method_from_name(imgConv, "LoadImage", 3);
+            m_sprite_create3 = p_class_get_method_from_name(g_sprite_class, "Create", 3);
+            m_tex_getw = p_class_get_method_from_name(g_tex_base_class, "get_width", 0);
+            m_tex_geth = p_class_get_method_from_name(g_tex_base_class, "get_height", 0);
+        }
+        L("cover apis: " + m_tex_ctor2 + " " + m_loadimage + " " + m_sprite_create3);
+
+        // field offsets, resolved from metadata (survive updates)
+        IntPtr csImg = GetImage("Assembly-CSharp.dll");
+        g_rgmOff = FieldOffset(csImg, "", "RhythmGameManager", "autoPlayTestMode");
+        g_audioMgrBgmOff = FieldOffset(csImg, "", "AudioManager", "bgmInstance");
+        L("fields: autoPlayTestMode=" + g_rgmOff.ToString("X") + " bgmInstance=" + g_audioMgrBgmOff.ToString("X"));
+
+        m_audio_dsptime = ResolveAudioManagerMethod("get_DspTime", 0);
+        g_mi_stop = ResolveAudioManagerMethod("StopMusicBGM", 0);
+
+        IntPtr donor = IntPtr.Zero;
+        string[] donors = { "MusicGame/song_01/data_01", "musicgame/song_01/data_01",
+                            "MusicGame/song_test/data_01", "MusicGame/song_02/data_01" };
+        foreach (string d in donors)
+        {
+            donor = RawResourcesLoad(d);
+            if (donor != IntPtr.Zero) { L("init: donor " + d); break; }
+        }
+        if (donor == IntPtr.Zero) { L("init: no donor TextAsset"); return false; }
+        g_donor_cached_ptr = *(IntPtr*)(donor + 0x10);
+
+        var songs = new List<ModSong>();
+        ScanMods(songs);
+        L("init: " + songs.Count + " mod songs");
+        BuildEntries(songs);
+        BuildCovers(songs);
+        BuildAudioSongs(songs);
+        BuildTable(songs);
+        InstallAudioHooks();
+        L("init: complete");
+        return true;
+    }
+
+    static IntPtr ResolveAudioManagerMethod(string name, int argc)
+    {
+        IntPtr img = GetImage("Assembly-CSharp.dll");
+        if (img == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr cls = p_class_from_name(img, "", "AudioManager");
+        if (cls == IntPtr.Zero) return IntPtr.Zero;
+        return p_class_get_method_from_name(cls, name, argc);
+    }
+
+    static void InstallAudioHooks()
+    {
+        IntPtr detourCommon = (IntPtr)(delegate* unmanaged<ulong*, int, IntPtr>)&DetourCommon;
+        IntPtr detourDouble = (IntPtr)(delegate* unmanaged<ulong*, int, double>)&DetourDouble;
+        IntPtr detourFloat = (IntPtr)(delegate* unmanaged<ulong*, int, float>)&DetourFloat;
+
+        void Hook(string name, int argc, PatchSite site, IntPtr detour, int id)
+        {
+            IntPtr mi = ResolveAudioManagerMethod(name, argc);
+            if (mi == IntPtr.Zero) { L("audio hook: " + name + " not found"); return; }
+            IntPtr target = *(IntPtr*)mi;
+            if (target == IntPtr.Zero) { L("audio hook: " + name + " has no code pointer"); return; }
+            InstallSite(site, target, detour, id);
+            if (site.relay != IntPtr.Zero) L("audio hook: patched " + name);
+        }
+
+        Hook("PlayMusicBGMScheduled", 2, g_playSchedSite, detourCommon, HOOK_PLAY_SCHED);
+        Hook("PlayMusicDataBGMScheduled", 2, g_playDataSchedSite, detourCommon, HOOK_PLAY_DATA_SCHED);
+        Hook("PlayMusicDataBGM", 2, g_playDataBgmSite, detourCommon, HOOK_PLAYDATA);
+        Hook("PlayMusicBGM", 2, g_playBgmSite, detourCommon, HOOK_PLAYDATA);
+        Hook("IsMusicBGMPlaying", 0, g_playingSite, detourCommon, HOOK_PLAYING);
+        Hook("TryGetMusicBGMStartTime", 1, g_startSite, detourCommon, HOOK_STARTTIME);
+        Hook("StopMusicBGM", 0, g_stopSite, detourCommon, HOOK_STOP);
+        Hook("PauseMusicBGM", 1, g_pauseSite, detourCommon, HOOK_PAUSE);
+        Hook("SeekMusicBGM", 1, g_seekSite, detourCommon, HOOK_SEEK);
+        Hook("GetMusicBGMLength", 0, g_lenSite, detourFloat, HOOK_BGMLEN);
+
+        IntPtr csImg = GetImage("Assembly-CSharp.dll");
+        if (csImg != IntPtr.Zero)
+        {
+            IntPtr cls = p_class_from_name(csImg, "", "RhythmGameManager");
+            IntPtr mi = cls != IntPtr.Zero ? p_class_get_method_from_name(cls, "Update", 0) : IntPtr.Zero;
+            if (mi != IntPtr.Zero && *(IntPtr*)mi != IntPtr.Zero)
+            {
+                InstallSite(g_rgmSite, *(IntPtr*)mi, detourCommon, HOOK_RGM);
+                if (g_rgmSite.relay != IntPtr.Zero) L("autoplay hook: patched RGM.Update");
+            }
+            else L("autoplay hook: RGM.Update not found");
+
+            cls = p_class_from_name(csImg, "", "DynamicAudioVisualizer");
+            mi = cls != IntPtr.Zero ? p_class_get_method_from_name(cls, "GetSpectrumData", 1) : IntPtr.Zero;
+            if (mi != IntPtr.Zero && *(IntPtr*)mi != IntPtr.Zero)
+            {
+                InstallSite(g_visSite, *(IntPtr*)mi, detourCommon, HOOK_VIS);
+                if (g_visSite.relay != IntPtr.Zero) L("audio hook: patched GetSpectrumData");
+            }
+            else L("audio hook: GetSpectrumData not found");
+        }
+    }
+
+    // ---------------- boot ----------------
+    internal static void Boot()
+    {
+        string exe = ExeDir();
+        string modDir = Path.Combine(exe, "Mods", "LoveWMC");
+        Directory.CreateDirectory(modDir);
+        g_logPath = Path.Combine(modDir, "mod.log");
+        try { File.Delete(g_logPath); } catch { }
+        L("LoveWMC chart loader starting (BepInEx plugin)");
+
+        ResolveIl2cpp();
+
+        IntPtr coreImg = GetImage("UnityEngine.CoreModule.dll");
+        IntPtr textasset = p_class_from_name(coreImg, "UnityEngine", "TextAsset");
+        IntPtr resources = p_class_from_name(coreImg, "UnityEngine", "Resources");
+        if (textasset == IntPtr.Zero || resources == IntPtr.Zero) { L("boot: engine classes missing"); return; }
+        IntPtr getText = p_class_get_method_from_name(textasset, "get_text", 0);
+        IntPtr load = p_class_get_method_from_name(resources, "Load", 2);
+        if (getText == IntPtr.Zero || load == IntPtr.Zero) { L("boot: methods missing"); return; }
+        IntPtr loadPtr = *(IntPtr*)load;
+        IntPtr textPtr = *(IntPtr*)getText;
+        if (loadPtr == IntPtr.Zero || textPtr == IntPtr.Zero) { L("boot: null code pointer"); return; }
+
+        IntPtr detourCommon = (IntPtr)(delegate* unmanaged<ulong*, int, IntPtr>)&DetourCommon;
+        InstallSite(g_loadSite, loadPtr, detourCommon, HOOK_LOAD);
+        InstallSite(g_textSite, textPtr, detourCommon, HOOK_GETTEXT);
+        L("install: patched " + loadPtr + " and " + textPtr);
+    }
+
+    // ---------------- detours ----------------
+    [UnmanagedCallersOnly]
+    static IntPtr DetourCommon(ulong* regs, int id)
+    {
+        try { return Dispatch(regs, id); }
+        catch (Exception e) { L("detour exception: " + e); return IntPtr.Zero; }
+    }
+
+    [UnmanagedCallersOnly]
+    static double DetourDouble(ulong* regs, int id)
+    {
+        try
+        {
+            if (id == HOOK_DSP)
+            {
+                IntPtr self = (IntPtr)regs[5];
+                IntPtr methodInfo = (IntPtr)regs[4];
+                lock (g_cs)
+                {
+                    UnpatchTarget(g_dspSite);
+                    double r = ((delegate* unmanaged<IntPtr, IntPtr, double>)g_dspSite.target)(self, methodInfo);
+                    PatchTarget(g_dspSite);
+                    return r;
+                }
+            }
+            return 0.0;
+        }
+        catch (Exception e) { L("detour double exception: " + e); return 0.0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static float DetourFloat(ulong* regs, int id)
+    {
+        try
+        {
+            if (id == HOOK_BGMLEN)
+            {
+                if (g_customActive) return g_customLength;
+                IntPtr self = (IntPtr)regs[5];
+                IntPtr methodInfo = (IntPtr)regs[4];
+                lock (g_cs)
+                {
+                    UnpatchTarget(g_lenSite);
+                    float r = ((delegate* unmanaged<IntPtr, IntPtr, float>)g_lenSite.target)(self, methodInfo);
+                    PatchTarget(g_lenSite);
+                    return r;
+                }
+            }
+            return 0.0f;
+        }
+        catch (Exception e) { L("detour float exception: " + e); return 0.0f; }
+    }
+
+    static IntPtr Dispatch(ulong* regs, int id)
+    {
+        bool busy = Volatile.Read(ref g_initializing) != 0;
+        bool ready = Volatile.Read(ref g_initialized) != 0;
+        if (!ready && !busy)
+        {
+            if (Interlocked.CompareExchange(ref g_initializing, 1, 0) == 0)
+            {
+                bool ok;
+                lock (g_cs) { ok = InitializeMod(); }
+                if (ok) Volatile.Write(ref g_initialized, 1);
+                Volatile.Write(ref g_initializing, 0);
+                ready = Volatile.Read(ref g_initialized) != 0;
+            }
+        }
+
+        if (id == HOOK_LOAD)
+        {
+            IntPtr pathObj = (IntPtr)regs[5];
+            if (ready && pathObj != IntPtr.Zero)
+            {
+                string key = Il2CppStringToAsciiLower(pathObj);
+                if (key.StartsWith("musicgame/"))
+                {
+                    int a = key.IndexOf('/');
+                    int b = a < 0 ? -1 : key.IndexOf('/', a + 1);
+                    if (a >= 0 && b >= 0 && string.CompareOrdinal(key, b + 1, "data_", 0, 5) == 0)
+                    {
+                        foreach (var kv in g_covers) { kv.Value.sprite = IntPtr.Zero; kv.Value.tex = IntPtr.Zero; }
+                        string nf = key.Substring(a + 1, b - a - 1);
+                        if (nf != g_currentFolder)
+                        {
+                            g_currentFolder = nf;
+                            g_autoChecked = false;
+                            g_autoEnabled = false;
+                            g_autoLast = -1;
+                        }
+                    }
+                }
+                if (g_covers.TryGetValue(key, out Cover cover))
+                {
+                    IntPtr sprite = cover.sprite;
+                    if (sprite == IntPtr.Zero)
+                    {
+                        if (cover.tex == IntPtr.Zero) cover.tex = BuildTextureFor(cover);
+                        sprite = cover.tex != IntPtr.Zero ? BuildSpriteFromTex(cover) : IntPtr.Zero;
+                    }
+                    if (sprite != IntPtr.Zero) return sprite;
+                }
+                if (g_entries.TryGetValue(key, out Entry entry) && entry.fake != IntPtr.Zero)
+                {
+                    int a = key.IndexOf('/');
+                    int b = a < 0 ? -1 : key.IndexOf('/', a + 1);
+                    if (a >= 0 && b >= 0)
+                    {
+                        foreach (var kv in g_covers) { kv.Value.sprite = IntPtr.Zero; kv.Value.tex = IntPtr.Zero; }
+                        string nf = key.Substring(a + 1, b - a - 1);
+                        if (nf != g_currentFolder) { g_autoEnabled = false; g_autoChecked = false; g_autoLast = -1; }
+                        g_currentFolder = nf;
+                    }
+                    return entry.fake;
+                }
+                if (key == "rhyhmusic" && g_table_fake != IntPtr.Zero)
+                {
+                    if (!g_tableLogged) { g_tableLogged = true; L("table: served merged table"); }
+                    return g_table_fake;
+                }
+            }
+            IntPtr arg0 = (IntPtr)regs[5];
+            IntPtr arg1 = (IntPtr)regs[4];
+            IntPtr methodInfo = (IntPtr)regs[3];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_loadSite);
+                IntPtr r = ((delegate* unmanaged<IntPtr, IntPtr, IntPtr, IntPtr>)g_loadSite.target)(arg0, arg1, methodInfo);
+                PatchTarget(g_loadSite);
+                return r;
+            }
+        }
+
+        if (id == HOOK_GETTEXT)
+        {
+            IntPtr self = (IntPtr)regs[5];
+            if (ready && self != IntPtr.Zero)
+            {
+                if (g_real_text_map.TryGetValue(self, out IntPtr rt)) return rt;
+                if (g_fake_map.TryGetValue(self, out Entry e) && e.text != IntPtr.Zero) return e.text;
+                if (self == g_table_fake && g_table_text != IntPtr.Zero) return g_table_text;
+            }
+            IntPtr methodInfo = (IntPtr)regs[4];
+            IntPtr r;
+            lock (g_cs)
+            {
+                UnpatchTarget(g_textSite);
+                r = ((delegate* unmanaged<IntPtr, IntPtr, IntPtr>)g_textSite.target)(self, methodInfo);
+                PatchTarget(g_textSite);
+            }
+            if (ready && r != IntPtr.Zero && r != g_table_text && g_table_text != IntPtr.Zero && TextLooksLikeTable(r))
+            {
+                if (!g_tableMergedLogged) { g_tableMergedLogged = true; L("table: merged table served by content match"); }
+                return g_table_text;
+            }
+            return r;
+        }
+
+        if (id == HOOK_PLAY_SCHED || id == HOOK_PLAY_DATA_SCHED)
+        {
+            PatchSite site = id == HOOK_PLAY_SCHED ? g_playSchedSite : g_playDataSchedSite;
+            IntPtr audioMgr = (IntPtr)regs[5];
+            if (g_currentFolder.Length > 0 && g_audio.ContainsKey(g_currentFolder))
+            {
+                if (StartCustomAudio(audioMgr, false, g_currentFolder)) return (IntPtr)1;
+            }
+            StopCustomAudio();
+            IntPtr self = (IntPtr)regs[5];
+            IntPtr name = (IntPtr)regs[4];
+            byte flag = (byte)(regs[3] & 0xFF);
+            IntPtr methodInfo = (IntPtr)regs[2];
+            lock (g_cs)
+            {
+                UnpatchTarget(site);
+                bool r = ((delegate* unmanaged<IntPtr, IntPtr, byte, IntPtr, byte>)site.target)(self, name, flag, methodInfo) != 0;
+                PatchTarget(site);
+                return (IntPtr)(r ? 1 : 0);
+            }
+        }
+
+        if (id == HOOK_RGM)
+        {
+            IntPtr self = (IntPtr)regs[5];
+            IntPtr methodInfo = (IntPtr)regs[4];
+            if (self != IntPtr.Zero && !g_autoChecked)
+            {
+                g_autoChecked = true;
+                string modDir = Path.Combine(ExeDir(), "Mods", "LoveWMC");
+                bool globalOn = File.Exists(Path.Combine(modDir, "autoplay_all.txt"));
+                bool perSong = g_currentFolder.Length > 0 && File.Exists(Path.Combine(modDir, "songs", g_currentFolder, "autoplay.txt"));
+                g_autoEnabled = globalOn || perSong;
+                int now = g_autoEnabled ? 1 : 0;
+                if (now != g_autoLast)
+                {
+                    g_autoLast = now;
+                    L("autoplay: global=" + (globalOn ? 1 : 0) + " folder=" + g_currentFolder + " per=" + (perSong ? 1 : 0) + " -> " + now);
+                }
+            }
+            if (self != IntPtr.Zero && g_rgmOff >= 0) *(byte*)(self + g_rgmOff) = (byte)(g_autoEnabled ? 1 : 0);
+            lock (g_cs)
+            {
+                UnpatchTarget(g_rgmSite);
+                ((delegate* unmanaged<IntPtr, IntPtr, void>)g_rgmSite.target)(self, methodInfo);
+                PatchTarget(g_rgmSite);
+            }
+            return IntPtr.Zero;
+        }
+
+        if (id == HOOK_PLAYING)
+        {
+            if (g_customActive) return (IntPtr)1;
+            IntPtr self = (IntPtr)regs[5];
+            IntPtr methodInfo = (IntPtr)regs[4];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_playingSite);
+                bool r = ((delegate* unmanaged<IntPtr, IntPtr, byte>)g_playingSite.target)(self, methodInfo) != 0;
+                PatchTarget(g_playingSite);
+                return (IntPtr)(r ? 1 : 0);
+            }
+        }
+
+        if (id == HOOK_VIS)
+        {
+            IntPtr refStruct = (IntPtr)regs[4];
+            if (g_customActive && g_fftDsp != IntPtr.Zero && refStruct != IntPtr.Zero && p_dsp_get_param != null && g_intptrClass != IntPtr.Zero)
+            {
+                IntPtr data = IntPtr.Zero;
+                uint len = 0;
+                int r = p_dsp_get_param(g_fftDsp, 4, &data, &len, null, 0);
+                if (r == 0 && data != IntPtr.Zero)
+                {
+                    int nlen = *(int*)data;
+                    int nch = *(int*)(data + 4);
+                    IntPtr* spec = (IntPtr*)(data + 8);
+                    if (nlen > 0 && nch > 0 && nch <= 32)
+                    {
+                        if (g_fftArr == IntPtr.Zero)
+                        {
+                            g_fftArr = p_array_new(g_intptrClass, (UIntPtr)32);
+                            if (g_fftArr != IntPtr.Zero) p_gchandle_new(g_fftArr, 0);
+                        }
+                        if (g_fftArr != IntPtr.Zero)
+                        {
+                            IntPtr* dst = (IntPtr*)(g_fftArr + 0x20);
+                            for (int i = 0; i < 32; i++) dst[i] = i < nch ? spec[i] : IntPtr.Zero;
+                            *(int*)(refStruct + 16) = nlen;
+                            *(int*)(refStruct + 20) = nch;
+                            *(IntPtr*)(refStruct + 24) = g_fftArr;
+                            return (IntPtr)1;
+                        }
+                    }
+                }
+            }
+            IntPtr self = (IntPtr)regs[5];
+            IntPtr methodInfo = (IntPtr)regs[3];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_visSite);
+                bool r2 = ((delegate* unmanaged<IntPtr, IntPtr, IntPtr, byte>)g_visSite.target)(self, refStruct, methodInfo) != 0;
+                PatchTarget(g_visSite);
+                return (IntPtr)(r2 ? 1 : 0);
+            }
+        }
+
+        if (id == HOOK_PLAYDATA)
+        {
+            IntPtr audioMgr = (IntPtr)regs[5];
+            IntPtr nameObj = (IntPtr)regs[4];
+            string folder = "";
+            if (nameObj != IntPtr.Zero)
+            {
+                string nm = Il2CppStringToUtf8(nameObj);
+                folder = FolderFromAudioName(nm);
+            }
+            if (folder.Length > 0 && g_audio.ContainsKey(folder))
+            {
+                if (StartCustomAudio(audioMgr, true, folder)) return IntPtr.Zero;
+            }
+            StopCustomAudio();
+            IntPtr methodInfo = (IntPtr)regs[2];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_playDataBgmSite);
+                ((delegate* unmanaged<IntPtr, IntPtr, byte, IntPtr, void>)g_playDataBgmSite.target)(audioMgr, nameObj, (byte)(regs[3] & 0xFF), methodInfo);
+                PatchTarget(g_playDataBgmSite);
+            }
+            StopCustomAudio();
+            return IntPtr.Zero;
+        }
+
+        if (id == HOOK_STARTTIME)
+        {
+            IntPtr self = (IntPtr)regs[5];
+            double* outp = (double*)regs[4];
+            if (g_customActive)
+            {
+                if (outp != null) *outp = g_customStartDsp;
+                return (IntPtr)1;
+            }
+            IntPtr methodInfo = (IntPtr)regs[3];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_startSite);
+                bool r = ((delegate* unmanaged<IntPtr, double*, IntPtr, byte>)g_startSite.target)(self, outp, methodInfo) != 0;
+                PatchTarget(g_startSite);
+                return (IntPtr)(r ? 1 : 0);
+            }
+        }
+
+        if (id == HOOK_STOP)
+        {
+            if (g_customActive) { L("audio: stop (custom)"); StopCustomAudio(); return IntPtr.Zero; }
+            IntPtr self = (IntPtr)regs[5];
+            IntPtr methodInfo = (IntPtr)regs[4];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_stopSite);
+                ((delegate* unmanaged<IntPtr, IntPtr, void>)g_stopSite.target)(self, methodInfo);
+                PatchTarget(g_stopSite);
+            }
+            return IntPtr.Zero;
+        }
+
+        if (id == HOOK_PAUSE)
+        {
+            if (g_customActive)
+            {
+                if (g_customChannel != IntPtr.Zero && p_set_paused != null) p_set_paused(g_customChannel, (regs[4] & 0xFF) != 0 ? 1 : 0);
+                return IntPtr.Zero;
+            }
+            IntPtr self = (IntPtr)regs[5];
+            byte arg = (byte)(regs[4] & 0xFF);
+            IntPtr methodInfo = (IntPtr)regs[3];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_pauseSite);
+                ((delegate* unmanaged<IntPtr, byte, IntPtr, void>)g_pauseSite.target)(self, arg, methodInfo);
+                PatchTarget(g_pauseSite);
+            }
+            return IntPtr.Zero;
+        }
+
+        if (id == HOOK_SEEK)
+        {
+            if (g_customActive) return IntPtr.Zero;
+            IntPtr self = (IntPtr)regs[5];
+            int arg = (int)regs[4];
+            IntPtr methodInfo = (IntPtr)regs[3];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_seekSite);
+                ((delegate* unmanaged<IntPtr, int, IntPtr, void>)g_seekSite.target)(self, arg, methodInfo);
+                PatchTarget(g_seekSite);
+            }
+            return IntPtr.Zero;
+        }
+
+        return IntPtr.Zero;
+    }
+}

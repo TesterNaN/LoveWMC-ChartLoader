@@ -23,17 +23,26 @@ Charts, audio and cover art are read at runtime from `Mods/LoveWMC/songs/`.
 
 1. 到 [Releases](../../releases) 下载 `LoveWMC-ChartLoader-vX.Y.Z.zip` 并解压。
 2. 关掉游戏，双击 `install.bat`（默认装到 Steam 的 LoveWMC Demo 目录；也可拖一个自定义路径给它）。
-   或者手动把 `bin\version.dll` 和 `bin\version_orig.dll` 复制到游戏根目录（和 `LoveWMC.exe` 同级）。
+   安装器会把 BepInEx 6（IL2CPP bleeding edge）和插件 `LoveWMC.ChartLoader.dll` 一起装好。
 3. 从 Steam 启动游戏。
+
+手动安装：把包里的 `BepInEx/`、`dotnet/`、`winhttp.dll`、`doorstop_config.ini` 复制到游戏根目录
+（和 `LoveWMC.exe` 同级），插件在 `BepInEx/plugins/LoveWMC.ChartLoader.dll`。
+如果以前装过旧的 `version.dll` 版本，先删掉游戏目录里的 `version.dll` 和 `version_orig.dll`。
 
 安装后游戏目录里会多出：
 
 ```
 game\
-    version.dll          <- 模组本体（代理 DLL，启动时自动加载）
-    version_orig.dll     <- 原版 version.dll 副本，供代理转发
+    winhttp.dll          <- BepInEx doorstop 加载器
+    doorstop_config.ini
+    dotnet\              <- BepInEx 自带的 .NET 6 运行时
+    BepInEx\
+        core\            <- BepInEx 6 (IL2CPP)
+        plugins\LoveWMC.ChartLoader.dll
+        interop\         <- 首次启动自动生成的 il2cpp 代理程序集
     Mods\LoveWMC\
-        mod.log          <- 运行日志，出问题先看这里
+        mod.log          <- 模组运行日志，出问题先看这里
         songs\
             <曲目文件夹>\
                 data_01.txt
@@ -41,7 +50,8 @@ game\
                 bg.jpg
 ```
 
-卸载：删掉这两个 DLL 和 `Mods` 文件夹即可，游戏本体没有任何改动。
+卸载：删掉 `BepInEx`、`dotnet`、`winhttp.dll`、`doorstop_config.ini` 和 `Mods` 文件夹即可，游戏本体没有任何改动。
+旧的 `version.dll` 原生代理源码保留在 `legacy/native/`，不再随 release 分发。
 
 ## 快速开始：从 osu!mania 导入
 

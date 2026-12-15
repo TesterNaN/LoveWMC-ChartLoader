@@ -1,36 +1,23 @@
 # 技术细节
 
-这份文档说明 DLL 到底做了什么、碰了哪里、为什么可以放心。所有源码都在 `src/`：
-`mod.cpp`（加载器本体）、`proxy.cpp`（导出转发）、两个 `.def`、`build.bat`。
+这份文档说明模组做了什么、碰了哪里、为什么可以放心。当前版本是 BepInEx 6 (IL2CPP) 插件，
+源码在 `plugin/`（`Plugin.cs` + `.csproj`）。旧的 `version.dll` 原生代理保留在 `legacy/native/` 供参考。
 
-## 1. 为什么是 version.dll
+## 1. 为什么用 BepInEx
 
-Unity 的 il2cpp 游戏启动时，系统会从游戏目录和 System32 里加载 `version.dll`（版本信息 API）。
-在游戏目录放一个同名 DLL，Windows 会优先加载它，于是我们的代码在游戏进程里跑起来。
+BepInEx 6 bleeding edge 的 IL2CPP 分支自带 doorstop（`winhttp.dll` 代理）和 Il2CppInterop，
+游戏启动时把 .NET 运行时和插件加载进游戏进程。用户只需要装 BepInEx，再把
+`bin/LoveWMC.ChartLoader.dll` 放进 `BepInEx/plugins/`，和给别的 Unity 游戏装模组一样。
+插件不修改游戏目录里的任何原生文件。
 
-问题是这样会顶掉系统库：游戏（以及 Unity 自己）调用 `GetFileVersionInfoW` 之类的函数会失败。
-所以本模组是一个**代理 DLL**：
+## 2. 怎么拿到 il2cpp 函数地址
 
-- `src/version_exports.def` 导出 17 个和系统 `version.dll` 同名的函数
-- 每个函数都转发给同目录的 `version_orig.dll`（安装时从 `%SystemRoot%\System32\version.dll` 复制过来）
-- 游戏调用这些函数时行为与原版完全一致
-
-`version_orig.dll` 是微软的系统文件，所以仓库不打包它，`install.bat` 在安装时复制。
-
-## 2. 怎么拿到 il2cpp 函数的地址
-
-游戏是 Unity 2021.3.8f1 + il2cpp（metadata v29），代码被 AOT 编译进 `GameAssembly.dll`，
-函数按 RVA 固定。模组里所有 RVA 都写成常量，例如：
-
-| 用途 | RVA |
-|---|---|
-| `UnityEngine.Resources.Load(string, Type)` | `0x1856480` |
-| `UnityEngine.TextAsset.get_text()` | `0x185a980` |
-| `AudioManager.PlayMusicBGMScheduled` | `0x2ca4f0` |
-| `DynamicAudioVisualizer.Update` | `0x31c830` |
-
-打补丁前先校验函数头几个字节，不匹配就放弃（说明游戏更新了），并在日志写
-`prologue mismatch`，不会带着错位的偏移继续 patch 把游戏搞崩。
+游戏是 Unity 2021.3.8f1 + il2cpp（metadata v29），代码被 AOT 编译进 `GameAssembly.dll`。
+插件不硬编码任何 RVA：启动时用 `GameAssembly.dll` 导出的 il2cpp API
+（`il2cpp_domain_assembly_open`、`il2cpp_class_from_name`、`il2cpp_class_get_method_from_name`）
+按类名/方法名解析函数指针，字段偏移用 `il2cpp_class_get_field_from_name` +
+`il2cpp_field_get_offset` 读取。游戏更新换了函数地址也能继续工作；只有类名/方法名
+被改名或被裁剪时才需要改代码。
 
 ## 3. 钩子怎么装
 

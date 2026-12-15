@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.6.0 - 2026-12-15
+
+### 迁移到 BepInEx 6 (IL2CPP)
+- 模组改为 BepInEx 6 bleeding edge (Unity.IL2CPP, win-x64, be.793) 插件 `LoveWMC.ChartLoader.dll`
+- 不再硬编码任何 RVA：`Resources.Load` / `TextAsset.get_text` / `AudioManager.*` / `RGM.Update` / `GetSpectrumData` 全部通过 il2cpp 导出按类名方法名运行时解析，字段偏移同样从 metadata 读取
+- 旧 `version.dll` 原生代理移到 `legacy/native/`，release 包内置 BepInEx + dotnet 运行时，`install.bat` 一键安装
+
+
 ## v0.5.2 - 2026-12-15
 
 ### 游戏更新适配
