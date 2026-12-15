@@ -5,28 +5,70 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  msvc:
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
         with:
-          arch: x64
+          dotnet-version: '6.0.x'
 
-      - name: Build version.dll
-        working-directory: src
-        shell: cmd
+      - name: Download BepInEx 6 bleeding edge (IL2CPP, win-x64)
+        shell: pwsh
         run: |
-          lib /nologo /DEF:version_orig.def /OUT:version_orig.lib /MACHINE:X64
-          cl /nologo /std:c++17 /EHsc /O2 /MT /c mod.cpp proxy.cpp
-          link /nologo /DLL /DEF:version_exports.def mod.obj proxy.obj version_orig.lib /OUT:version.dll /SUBSYSTEM:WINDOWS
+          $url = 'https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip'
+          Invoke-WebRequest -Uri $url -OutFile be.zip
+          Expand-Archive be.zip -DestinationPath be
 
-      - name: Upload artifact
+      - name: Build BepInEx plugin
+        shell: pwsh
+        run: dotnet build plugin/LoveWMC.ChartLoader.csproj -c Release -p:BepInExCore="$PWD/be/BepInEx/core" -o plugin-out
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build importer exe
+        shell: pwsh
+        working-directory: tools
+        run: |
+          python -m pip install --upgrade pyinstaller
+          python -m PyInstaller --noconfirm --onefile --windowed --name "LoveWMC-Importer" --distpath ../dist_exe --workpath ../build --specpath ../build lwmc_importer.py
+
+      - name: Package release zip
+        shell: bash
+        run: |
+          set -e
+          mkdir -p staging
+          git archive --format=tar HEAD | tar -x -C staging
+          mkdir -p staging/BepInEx/plugins
+          cp plugin-out/LoveWMC.ChartLoader.dll staging/bin/
+          cp plugin-out/LoveWMC.ChartLoader.dll staging/BepInEx/plugins/
+          cp -r be/BepInEx/core staging/BepInEx/core
+          cp -r be/dotnet staging/dotnet
+          cp be/winhttp.dll be/doorstop_config.ini staging/
+          cp be/changelog.txt staging/BepInEx/changelog.txt
+          cp dist_exe/LoveWMC-Importer.exe staging/
+          cd staging
+          pwsh -NoProfile -Command "Compress-Archive -Path * -DestinationPath ../LoveWMC-ChartLoader.zip -Force"
+          ls -la ../LoveWMC-ChartLoader.zip
+
+      - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: version-dll
-          path: src/version.dll
+          name: LoveWMC-ChartLoader
+          path: LoveWMC-ChartLoader.zip
           if-no-files-found: error
+
+      - name: Attach to GitHub release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: LoveWMC-ChartLoader.zip
