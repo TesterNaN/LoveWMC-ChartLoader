@@ -84,3 +84,16 @@ FMOD_Studio_EventInstance_Stop  停掉游戏原本的 BGM
 
 想验证的话：`dumpbin /imports BepInEx\plugins\LoveWMC.ChartLoader.dll` 看导入表
 （只有 `KERNEL32.dll` 和 .NET 运行时符号），或者直接读 `plugin/Plugin.cs`。
+
+## 8. 游戏更新检测
+
+插件启动时计算以下两个文件的 SHA-256 并写进 `mod.log`：
+
+| 文件 | 测试版本（Steam build 27314921，2026-12-13） |
+|---|---|
+| `GameAssembly.dll` | `0d739a57e30452e7fc12c8475475e41093e6b72db2121d806efddeaf5801c959`（37,594,624 字节） |
+| `global-metadata.dat` | `3380471d167d5c0beac00eb5d138c2fda9415c78619716052eb65ed73447780c`（8,987,664 字节） |
+
+任一哈希变化时在 `mod.log` 写 `game: UPDATE DETECTED`，同时通过 BepInEx 写 `LogWarning`。
+检测只做提示，不阻止加载：大部分钩子和字段都是运行时按名字解析的，通常更新后仍可工作；
+如果功能异常，按 `mod.log` 里缺失的类名/方法名/字段名改 `plugin/Plugin.cs` 即可。

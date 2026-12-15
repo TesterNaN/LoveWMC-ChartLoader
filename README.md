@@ -18,6 +18,7 @@ Charts, audio and cover art are read at runtime from `Mods/LoveWMC/songs/`.
 | 导入器 GUI | `tools/lwmc_importer.py`，把 osu!mania 谱面一键转成游戏曲目 |
 | 选曲试听 | 自制曲在选曲界面有预览音频，切歌自动停 |
 | 自动演奏 | 游戏 设置 →「音游设置」底部的「自动演奏」开关，与 `Mods/LoveWMC/autoplay_all.txt` 文件联动 |
+| 更新检测 | 启动时计算 `GameAssembly.dll` / `global-metadata.dat` 的 SHA-256，与测试过的版本不一致时在 `mod.log` 和 BepInEx 日志写 `UPDATE DETECTED` 警告 |
 
 ## 安装
 
@@ -144,6 +145,7 @@ CI 在 `.github/workflows/build.yml`：push 时编译插件 + 导入器 exe 并�
 
 - 谱面只有 4 轨；难度槽固定三个按钮。
 - 分发的 BepInEx 固定为 be.793（IL2CPP win-x64）；插件使用 5 字节函数头跳转，依赖被钩函数开头 5 字节可覆盖。
+- 游戏更新检测只比较文件哈希并写警告，不会自动阻止加载；函数/字段解析失败时看 `Mods\LoveWMC\mod.log`。
 - 必须从 Steam 启动（游戏需要 Steam 初始化），或保留 `steam_appid.txt`。
 - 新增曲目后需要**重启游戏**才会出现在列表里；音频/封面/自动演奏开关的改动在同一进程内即时生效。
 

@@ -11,6 +11,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Security.Cryptography;
 using System.Diagnostics;
 using BepInEx;
 using BepInEx.Logging;
@@ -1258,6 +1259,51 @@ internal static unsafe class ChartLoader
         }
     }
 
+    const string kTestedGameAssemblySha256 = "0d739a57e30452e7fc12c8475475e41093e6b72db2121d806efddeaf5801c959";
+    const string kTestedMetadataSha256 = "3380471d167d5c0beac00eb5d138c2fda9415c78619716052eb65ed73447780c";
+
+    static string Sha256File(string path, out long size)
+    {
+        size = 0;
+        try
+        {
+            if (!File.Exists(path)) return "";
+            using (var sha = SHA256.Create())
+            using (var fs = File.OpenRead(path))
+            {
+                size = fs.Length;
+                return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+            }
+        }
+        catch { return ""; }
+    }
+
+    static void CheckGameVersion()
+    {
+        string exe = ExeDir();
+        string ga = Path.Combine(exe, "GameAssembly.dll");
+        string meta = Path.Combine(exe, "LoveWMC_Data", "il2cpp_data", "Metadata", "global-metadata.dat");
+        long gaSize, metaSize;
+        string gaHash = Sha256File(ga, out gaSize);
+        string metaHash = Sha256File(meta, out metaSize);
+        L("game: GameAssembly.dll size=" + gaSize + " sha256=" + gaHash);
+        L("game: global-metadata.dat size=" + metaSize + " sha256=" + metaHash);
+        bool sameGa = gaHash == kTestedGameAssemblySha256;
+        bool sameMeta = metaHash == kTestedMetadataSha256;
+        if (sameGa && sameMeta)
+        {
+            L("game: matches tested build (Steam build 27314921, 2026-12-13)");
+        }
+        else
+        {
+            string msg = "游戏已更新（GameAssembly " + (sameGa ? "一致" : "已变化") +
+                         "，global-metadata " + (sameMeta ? "一致" : "已变化") +
+                         "）；模组按类名/方法名运行时解析，若功能异常请查看 mod.log";
+            L("game: UPDATE DETECTED - " + msg);
+            if (Log != null) Log.LogWarning(msg);
+        }
+    }
+
     // ---------------- boot ----------------
     internal static void Boot()
     {
@@ -1269,6 +1315,7 @@ internal static unsafe class ChartLoader
         L("LoveWMC chart loader starting (BepInEx plugin)");
 
         ResolveIl2cpp();
+        try { CheckGameVersion(); } catch (Exception e) { L("game: version check failed: " + e.Message); }
 
         IntPtr coreImg = GetImage("UnityEngine.CoreModule.dll");
         IntPtr textasset = p_class_from_name(coreImg, "UnityEngine", "TextAsset");
