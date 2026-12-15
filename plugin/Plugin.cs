@@ -254,6 +254,14 @@ internal static unsafe class ChartLoader
         return IntPtr.Zero;
     }
 
+    static void UninstallSite(PatchSite s)
+    {
+        if (s.target == IntPtr.Zero || s.relay == IntPtr.Zero) return;
+        lock (g_cs) { UnpatchTarget(s); }
+        s.relay = IntPtr.Zero;
+        s.target = IntPtr.Zero;
+    }
+
     static IntPtr BuildRelay(IntPtr detourFn, int id, IntPtr nearHint)
     {
         byte[] code = new byte[56];
@@ -329,7 +337,7 @@ internal static unsafe class ChartLoader
     static IntPtr g_autoFieldOff, g_bgmFieldOff;
     static bool g_autoEnabled, g_autoChecked;
     static int g_autoLast = -1;
-    static int g_initialized, g_initializing;
+    static int g_initialized, g_initializing, g_initFailed;
     static int g_prefetchStarted;
     static int g_rgmOff = -1;
     static int g_audioMgrBgmOff = -1;
@@ -1394,7 +1402,14 @@ internal static unsafe class ChartLoader
         {
             new Thread(WarmThread) { IsBackground = true }.Start();
         }
-        else AddFailure("module init failed");
+        else
+        {
+            Volatile.Write(ref g_initFailed, 1);
+            AddFailure("module init failed");
+            UninstallSite(g_loadSite);
+            UninstallSite(g_textSite);
+            L("boot: init failed, hooks removed, game runs unmodified");
+        }
         MaybeShowUpdateFailurePopup();
     }
 
@@ -1478,14 +1493,14 @@ internal static unsafe class ChartLoader
     {
         bool busy = Volatile.Read(ref g_initializing) != 0;
         bool ready = Volatile.Read(ref g_initialized) != 0;
-        if (!ready && !busy)
+        if (!ready && !busy && Volatile.Read(ref g_initFailed) == 0)
         {
             if (Interlocked.CompareExchange(ref g_initializing, 1, 0) == 0)
             {
                 bool ok;
                 lock (g_cs) { ok = InitializeMod(); }
                 if (ok) Volatile.Write(ref g_initialized, 1);
-                else AddFailure("module init failed");
+                else { Volatile.Write(ref g_initFailed, 1); AddFailure("module init failed"); }
                 Volatile.Write(ref g_initializing, 0);
                 if (!ok) MaybeShowUpdateFailurePopup();
                 ready = Volatile.Read(ref g_initialized) != 0;

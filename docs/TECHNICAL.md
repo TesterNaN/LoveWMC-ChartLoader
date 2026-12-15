@@ -118,3 +118,8 @@ https://github.com/TesterNaN/LoveWMC-ChartLoader/releases
 ```
 
 游戏没有更新（哈希一致）或所有依赖都解析成功时不会弹窗，只写日志。
+
+失败按影响分两级：
+
+- **局部失败**（某条音频方法、某个字段、设置页钩子等）：只不装那一项钩子，对应功能退回游戏原版行为，其余功能照常
+- **核心初始化失败**（`InitializeMod` 返回 false）：`Resources.Load` / `TextAsset.get_text` 的钩子会立刻还原并清空目标指针，之后不再重试初始化，游戏按完全未装模组的状态运行；只会弹一次更新/失败提示
