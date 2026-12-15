@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.6.2 - 2026-12-15
+
+### 设置界面加入「自动演奏」开关
+- 在游戏 设置 → 音游设置 面板底部注入一行「自动演奏」开关（克隆自带 SkipText / SkipToggle 样式，手动定位）
+- 开关直接联动 `Mods/LoveWMC/autoplay_all.txt`：开=创建文件，关=删除文件；切换后下一帧生效
+- 附带关闭 BepInEx 控制台窗口（自带 `BepInEx/config/BepInEx.cfg`，`Logging.Console.Enabled = false`）
+
+
 ## v0.6.1 - 2026-12-15
 
 ### 首次加载卡顿优化

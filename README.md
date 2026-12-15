@@ -17,7 +17,7 @@ Charts, audio and cover art are read at runtime from `Mods/LoveWMC/songs/`.
 | 曲目表合并 | 自制曲自动追加到游戏曲库，不用改 `RhyhmMusic` |
 | 导入器 GUI | `tools/lwmc_importer.py`，把 osu!mania 谱面一键转成游戏曲目 |
 | 选曲试听 | 自制曲在选曲界面有预览音频，切歌自动停 |
-| 自动演奏 | 演示用全局开关：`Mods/LoveWMC/autoplay_all.txt`，导入器顶部勾选 |
+| 自动演奏 | 游戏设置 →「音游设置」里的「自动演奏」开关，与 `Mods/LoveWMC/autoplay_all.txt` 文件联动；导入器顶部也可切换 |
 
 ## 安装
 

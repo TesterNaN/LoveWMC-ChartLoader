@@ -173,7 +173,8 @@ internal static unsafe class ChartLoader
     // ---------------- patch engine ----------------
     const int HOOK_LOAD = 0, HOOK_GETTEXT = 1, HOOK_PLAY_SCHED = 2, HOOK_PLAY_DATA_SCHED = 3,
         HOOK_STARTTIME = 4, HOOK_STOP = 5, HOOK_PAUSE = 6, HOOK_SEEK = 7,
-        HOOK_DSP = 8, HOOK_BGMLEN = 9, HOOK_PLAYDATA = 10, HOOK_VIS = 11, HOOK_PLAYING = 12, HOOK_RGM = 13;
+        HOOK_DSP = 8, HOOK_BGMLEN = 9, HOOK_PLAYDATA = 10, HOOK_VIS = 11, HOOK_PLAYING = 12, HOOK_RGM = 13,
+        HOOK_SETTINGS_INIT = 14, HOOK_SETTINGS_UPDATE = 15;
 
     sealed class PatchSite
     {
@@ -197,6 +198,8 @@ internal static unsafe class ChartLoader
     static readonly PatchSite g_rgmSite = new PatchSite();
     static readonly PatchSite g_dspSite = new PatchSite();
     static readonly PatchSite g_visSite = new PatchSite();
+    static readonly PatchSite g_settingInitSite = new PatchSite();
+    static readonly PatchSite g_settingUpdateSite = new PatchSite();
     static readonly object g_cs = new object();
 
     static void WriteJump(IntPtr from, IntPtr to)
@@ -318,6 +321,18 @@ internal static unsafe class ChartLoader
     static int g_rgmOff = -1;
     static int g_audioMgrBgmOff = -1;
     static bool g_tableLogged, g_tableMergedLogged;
+
+    // settings UI injection
+    static bool g_uiInjected;
+    static bool g_uiToggleState;
+    static IntPtr g_uiToggle, g_uiText;
+    static IntPtr m_instantiate2, m_get_component, m_text_set_text, m_toggle_set_isOn, m_transform_set_last;
+    static IntPtr m_toggle_get_isOn, m_transform_get_parent, m_transform_get_child, m_component_get_go, m_component_get_transform;
+    static IntPtr m_text_get_text, m_transform_set_position, m_transform_child_count, g_uiToggleLabelText;
+    static string g_uiLabelText = "自动演奏", g_uiToggleLabel = "";
+    static IntPtr g_textClass, g_toggleClass;
+    static int g_smSkipToggleOff = -1, g_smMusicGameGroupOff = -1;
+    static int g_toggleIsOnOff = -1;
 
     // ---------------- helpers ----------------
     static string LowerAscii(string s)
@@ -940,7 +955,250 @@ internal static unsafe class ChartLoader
                 if (g_visSite.relay != IntPtr.Zero) L("audio hook: patched GetSpectrumData");
             }
             else L("audio hook: GetSpectrumData not found");
+
+            cls = p_class_from_name(csImg, "", "SettingManager");
+            if (cls != IntPtr.Zero)
+            {
+                mi = p_class_get_method_from_name(cls, "InitializeMusicGamePanel", 0);
+                if (mi != IntPtr.Zero && *(IntPtr*)mi != IntPtr.Zero)
+                {
+                    InstallSite(g_settingInitSite, *(IntPtr*)mi, detourCommon, HOOK_SETTINGS_INIT);
+                    if (g_settingInitSite.relay != IntPtr.Zero) L("settings hook: patched InitializeMusicGamePanel");
+                }
+                else L("settings hook: InitializeMusicGamePanel not found");
+                mi = p_class_get_method_from_name(cls, "Update", 0);
+                if (mi != IntPtr.Zero && *(IntPtr*)mi != IntPtr.Zero)
+                {
+                    InstallSite(g_settingUpdateSite, *(IntPtr*)mi, detourCommon, HOOK_SETTINGS_UPDATE);
+                    if (g_settingUpdateSite.relay != IntPtr.Zero) L("settings hook: patched SettingManager.Update");
+                }
+                else L("settings hook: SettingManager.Update not found");
+            }
         }
+    }
+
+    // ---------------- settings UI ----------------
+    static IntPtr Invoke(MethodInfoCompat mi, IntPtr obj, IntPtr[] args)
+    {
+        if (mi.ptr == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr* argv = stackalloc IntPtr[8];
+        if (args != null) for (int i = 0; i < args.Length && i < 8; i++) argv[i] = args[i];
+        IntPtr exc;
+        return p_runtime_invoke(mi.ptr, obj, args == null ? null : argv, out exc);
+    }
+
+    // tiny wrapper so the signature reads clearly at call sites
+    struct MethodInfoCompat { public IntPtr ptr; public MethodInfoCompat(IntPtr p) { ptr = p; } }
+
+    static void ResolveSettingsUiApis()
+    {
+        if (m_instantiate2 != IntPtr.Zero) return;
+        IntPtr core = GetImage("UnityEngine.CoreModule.dll");
+        IntPtr ui = GetImage("UnityEngine.UI.dll");
+        IntPtr objectCls = p_class_from_name(core, "UnityEngine", "Object");
+        IntPtr goCls = p_class_from_name(core, "UnityEngine", "GameObject");
+        IntPtr compCls = p_class_from_name(core, "UnityEngine", "Component");
+        IntPtr trCls = p_class_from_name(core, "UnityEngine", "Transform");
+        g_textClass = p_class_from_name(ui, "UnityEngine.UI", "Text");
+        g_toggleClass = p_class_from_name(ui, "UnityEngine.UI", "Toggle");
+        m_instantiate2 = p_class_get_method_from_name(objectCls, "Instantiate", 2);
+        m_get_component = p_class_get_method_from_name(goCls, "GetComponent", 1);
+        m_text_set_text = p_class_get_method_from_name(g_textClass, "set_text", 1);
+        m_text_get_text = p_class_get_method_from_name(g_textClass, "get_text", 0);
+        m_toggle_set_isOn = p_class_get_method_from_name(g_toggleClass, "set_isOn", 1);
+        m_toggle_get_isOn = p_class_get_method_from_name(g_toggleClass, "get_isOn", 0);
+        m_transform_set_last = p_class_get_method_from_name(trCls, "SetAsLastSibling", 0);
+        m_transform_get_parent = p_class_get_method_from_name(trCls, "get_parent", 0);
+        m_transform_get_child = p_class_get_method_from_name(trCls, "GetChild", 1);
+        m_transform_child_count = p_class_get_method_from_name(trCls, "get_childCount", 0);
+        m_transform_set_position = p_class_get_method_from_name(trCls, "set_position", 1);
+        m_component_get_go = p_class_get_method_from_name(compCls, "get_gameObject", 0);
+        m_component_get_transform = p_class_get_method_from_name(compCls, "get_transform", 0);
+        IntPtr fi = p_class_get_field_from_name(g_toggleClass, "m_IsOn");
+        if (fi != IntPtr.Zero) g_toggleIsOnOff = (int)p_field_get_offset(fi);
+    }
+
+    static IntPtr Call(IntPtr mi, IntPtr obj, IntPtr[] args)
+    {
+        return Invoke(new MethodInfoCompat(mi), obj, args);
+    }
+
+    static IntPtr MakeStringObj(string s) => MakeString(s);
+
+    static void InjectAutoplayToggle(IntPtr settingManager)
+    {
+        if (g_uiInjected || settingManager == IntPtr.Zero) return;
+        ResolveSettingsUiApis();
+        if (m_instantiate2 == IntPtr.Zero || m_get_component == IntPtr.Zero || g_textClass == IntPtr.Zero || g_toggleClass == IntPtr.Zero)
+        {
+            L("settings ui: apis missing");
+            return;
+        }
+        IntPtr cs = GetImage("Assembly-CSharp.dll");
+        IntPtr smCls = p_class_from_name(cs, "", "SettingManager");
+        if (g_smSkipToggleOff < 0) g_smSkipToggleOff = FieldOffset(cs, "", "SettingManager", "skipModeToggle");
+        if (g_smMusicGameGroupOff < 0) g_smMusicGameGroupOff = FieldOffset(cs, "", "SettingManager", "muaicGameGroup");
+        if (g_smSkipToggleOff < 0 || g_smMusicGameGroupOff < 0) { L("settings ui: fields missing"); return; }
+
+        IntPtr skipToggle = *(IntPtr*)(settingManager + g_smSkipToggleOff);
+        IntPtr mgGo = *(IntPtr*)(settingManager + g_smMusicGameGroupOff);
+        if (skipToggle == IntPtr.Zero || mgGo == IntPtr.Zero) { L("settings ui: template/group missing"); return; }
+
+        IntPtr skipToggleGo = Call(m_component_get_go, skipToggle, null);
+        IntPtr skipToggleTr = Call(m_component_get_transform, skipToggle, null);
+        IntPtr textGroupTr = Call(m_transform_get_parent, skipToggleTr, null);
+        if (skipToggleGo == IntPtr.Zero || textGroupTr == IntPtr.Zero) { L("settings ui: template transform missing"); return; }
+        // SkipText is the first child of TextGroup (the label cell of the skip row)
+        int childIdx = 0;
+        IntPtr skipTextTr = Call(m_transform_get_child, textGroupTr, new[] { (IntPtr)(&childIdx) });
+        IntPtr skipTextGo = skipTextTr != IntPtr.Zero ? Call(m_component_get_go, skipTextTr, null) : IntPtr.Zero;
+
+        IntPtr core = GetImage("UnityEngine.CoreModule.dll");
+        IntPtr goCls = p_class_from_name(core, "UnityEngine", "GameObject");
+        IntPtr mGoGetTransform = p_class_get_method_from_name(goCls, "get_transform", 0);
+        IntPtr mgTr = Call(mGoGetTransform, mgGo, null);
+        if (mgTr == IntPtr.Zero) { L("settings ui: group transform missing"); return; }
+
+        // clone label and toggle under MusicGameGroup
+        IntPtr textTypeObj = p_type_get_object(p_class_get_type(g_textClass));
+        IntPtr labelGo = IntPtr.Zero, toggleGo = IntPtr.Zero;
+        if (skipTextGo != IntPtr.Zero)
+            labelGo = Call(m_instantiate2, IntPtr.Zero, new[] { skipTextGo, mgTr });
+        toggleGo = Call(m_instantiate2, IntPtr.Zero, new[] { skipToggleGo, mgTr });
+        if (toggleGo == IntPtr.Zero) { L("settings ui: clone failed"); return; }
+
+        // label text
+        if (labelGo != IntPtr.Zero)
+        {
+            IntPtr textComp = Call(m_get_component, labelGo, new[] { textTypeObj });
+                if (textComp != IntPtr.Zero && m_text_set_text != IntPtr.Zero)
+            {
+                IntPtr str = MakeStringObj("自动演奏");
+                Call(m_text_set_text, textComp, new[] { str });
+                g_uiText = textComp;
+                    }
+            IntPtr labelTr = Call(mGoGetTransform, labelGo, null);
+            if (labelTr != IntPtr.Zero) Call(m_transform_set_last, labelTr, null);
+        }
+
+        // toggle state sync
+        IntPtr toggleTr = Call(mGoGetTransform, toggleGo, null);
+        if (toggleTr != IntPtr.Zero) Call(m_transform_set_last, toggleTr, null);
+        IntPtr toggleTypeObj = p_type_get_object(p_class_get_type(g_toggleClass));
+        IntPtr toggleComp = Call(m_get_component, toggleGo, new[] { toggleTypeObj });
+        if (toggleComp == IntPtr.Zero) { L("settings ui: toggle component missing"); return; }
+
+        // manual placement: the group's GridLayoutGroup is disabled, rows are hand-placed
+        SetWorldPos(labelGo, -5.78f, -2.84f, 90f);
+        SetWorldPos(toggleGo, 1.22f, -2.59f, 90f);
+
+        // the toggle's own label child shows the state text
+        try
+        {
+            if (toggleTr != IntPtr.Zero && m_transform_get_child != IntPtr.Zero)
+            {
+                IntPtr tcRaw = Call(m_transform_child_count, toggleTr, null);
+                int tc = 0;
+                if (tcRaw != IntPtr.Zero) tc = *(int*)p_object_unbox(tcRaw);
+                IntPtr lblTr = IntPtr.Zero;
+                for (int ci = 0; ci < tc; ci++)
+                {
+                    int idx = ci;
+                    IntPtr c = Call(m_transform_get_child, toggleTr, new[] { (IntPtr)(&idx) });
+                    if (c == IntPtr.Zero) continue;
+                    IntPtr cgo = Call(m_component_get_go, c, null);
+                    string nm = "";
+                    try
+                    {
+                        IntPtr objCls = p_class_from_name(GetImage("UnityEngine.CoreModule.dll"), "UnityEngine", "Object");
+                        IntPtr miGetName = p_class_get_method_from_name(objCls, "get_name", 0);
+                        IntPtr excN;
+                        IntPtr nr = p_runtime_invoke(miGetName, cgo, null, out excN);
+                        if (excN == IntPtr.Zero) nm = Il2CppStringToUtf8(nr);
+                    }
+                    catch { }
+                    if (nm == "Label") { lblTr = c; break; }
+                }
+                if (lblTr != IntPtr.Zero)
+                {
+                    IntPtr lblGo = Call(m_component_get_go, lblTr, null);
+                    IntPtr lblText = Call(m_get_component, lblGo, new[] { textTypeObj });
+                    if (lblText != IntPtr.Zero) g_uiToggleLabelText = lblText;
+                }
+            }
+        }
+        catch { }
+
+        bool on = File.Exists(Path.Combine(ExeDir(), "Mods", "LoveWMC", "autoplay_all.txt"));
+        if (g_uiToggleLabelText != IntPtr.Zero && m_text_set_text != IntPtr.Zero)
+            Call(m_text_set_text, g_uiToggleLabelText, new[] { MakeStringObj(on ? "开启" : "关闭") });
+        if (m_toggle_set_isOn != IntPtr.Zero)
+        {
+            byte b = (byte)(on ? 1 : 0);
+            Call(m_toggle_set_isOn, toggleComp, new[] { (IntPtr)(&b) });
+        }
+        g_uiToggle = toggleComp;
+        g_uiToggleState = on;
+        g_uiInjected = true;
+        L("settings ui: autoplay toggle injected (on=" + (on ? 1 : 0) + ")");
+    }
+
+    static void SetWorldPos(IntPtr go, float x, float y, float z)
+    {
+        if (go == IntPtr.Zero || m_transform_set_position == IntPtr.Zero) return;
+        IntPtr core = GetImage("UnityEngine.CoreModule.dll");
+        IntPtr goCls = p_class_from_name(core, "UnityEngine", "GameObject");
+        IntPtr miGoTr = p_class_get_method_from_name(goCls, "get_transform", 0);
+        IntPtr tr = Call(miGoTr, go, null);
+        if (tr == IntPtr.Zero) return;
+        float* v = stackalloc float[3];
+        v[0] = x; v[1] = y; v[2] = z;
+        Call(m_transform_set_position, tr, new[] { (IntPtr)v });
+    }
+
+    static bool ReadToggleOn()
+    {
+        if (g_uiToggle == IntPtr.Zero) return false;
+        if (g_toggleIsOnOff >= 0) return *(byte*)(g_uiToggle + g_toggleIsOnOff) != 0;
+        if (m_toggle_get_isOn == IntPtr.Zero) return false;
+        IntPtr exc;
+        IntPtr r = p_runtime_invoke(m_toggle_get_isOn, g_uiToggle, null, out exc);
+        if (exc != IntPtr.Zero || r == IntPtr.Zero) return false;
+        return *(byte*)p_object_unbox(r) != 0;
+    }
+
+    static void PollAutoplayToggle()
+    {
+        if (!g_uiInjected || g_uiToggle == IntPtr.Zero) return;
+        // re-assert the label every frame in case the game's localization refresh overwrote it
+        if (g_uiText != IntPtr.Zero && m_text_get_text != IntPtr.Zero && m_text_set_text != IntPtr.Zero)
+        {
+            IntPtr exc;
+            IntPtr cur = p_runtime_invoke(m_text_get_text, g_uiText, null, out exc);
+            string curText = (exc == IntPtr.Zero && cur != IntPtr.Zero) ? Il2CppStringToUtf8(cur) : "";
+            if (curText != g_uiLabelText)
+                Call(m_text_set_text, g_uiText, new[] { MakeStringObj(g_uiLabelText) });
+        }
+        bool on = ReadToggleOn();
+        string toggleLabel = on ? "开启" : "关闭";
+        if (g_uiToggleLabelText != IntPtr.Zero && toggleLabel != g_uiToggleLabel && m_text_set_text != IntPtr.Zero)
+        {
+            g_uiToggleLabel = toggleLabel;
+            Call(m_text_set_text, g_uiToggleLabelText, new[] { MakeStringObj(toggleLabel) });
+        }
+        if (on == g_uiToggleState) return;
+        g_uiToggleState = on;
+        string marker = Path.Combine(ExeDir(), "Mods", "LoveWMC", "autoplay_all.txt");
+        try
+        {
+            if (on) File.WriteAllText(marker, "");
+            else if (File.Exists(marker)) File.Delete(marker);
+        }
+        catch (Exception e) { L("settings ui: marker write failed: " + e.Message); }
+        g_autoChecked = false;
+        g_autoEnabled = false;
+        g_autoLast = -1;
+        L("settings ui: autoplay -> " + (on ? 1 : 0));
     }
 
     // ---------------- boot ----------------
@@ -1362,6 +1620,35 @@ internal static unsafe class ChartLoader
                 ((delegate* unmanaged<IntPtr, int, IntPtr, void>)g_seekSite.target)(self, arg, methodInfo);
                 PatchTarget(g_seekSite);
             }
+            return IntPtr.Zero;
+        }
+
+        if (id == HOOK_SETTINGS_INIT)
+        {
+            IntPtr self = (IntPtr)regs[5];
+            IntPtr methodInfo = (IntPtr)regs[4];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_settingInitSite);
+                ((delegate* unmanaged<IntPtr, IntPtr, void>)g_settingInitSite.target)(self, methodInfo);
+                PatchTarget(g_settingInitSite);
+            }
+            InjectAutoplayToggle(self);
+            return IntPtr.Zero;
+        }
+
+        if (id == HOOK_SETTINGS_UPDATE)
+        {
+            IntPtr self = (IntPtr)regs[5];
+            IntPtr methodInfo = (IntPtr)regs[4];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_settingUpdateSite);
+                ((delegate* unmanaged<IntPtr, IntPtr, void>)g_settingUpdateSite.target)(self, methodInfo);
+                PatchTarget(g_settingUpdateSite);
+            }
+            if (!g_uiInjected) InjectAutoplayToggle(self);
+            PollAutoplayToggle();
             return IntPtr.Zero;
         }
 
