@@ -619,9 +619,6 @@ class App:
 
         row2 = ttk.Frame(root, padding=(8, 0, 8, 4))
         row2.pack(fill="x")
-        self.global_auto = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row2, text="全局自动演奏", variable=self.global_auto,
-                        command=self.apply_global_auto).pack(side="right")
         self.status = ttk.Label(row2, textvariable=self.status_var)
         self.status.pack(side="left", fill="x", expand=True)
 
@@ -654,33 +651,6 @@ class App:
         else:
             self.set_status(self.game_var.get(), "上次使用的目录")
         self.refresh()
-
-    # ---------- autoplay ----------
-    def autoplay_marker(self):
-        g = self.game_dir()
-        return os.path.join(g, "Mods", "LoveWMC", "autoplay_all.txt") if g else ""
-
-    def apply_global_auto(self):
-        p = self.autoplay_marker()
-        if not p:
-            return
-        try:
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            if self.global_auto.get():
-                open(p, "w").close()
-                self.logline("全局自动演奏：开启（所有曲目）")
-            elif os.path.exists(p):
-                os.remove(p)
-                self.logline("全局自动演奏：关闭")
-        except Exception as e:
-            self.logline("切换全局自动演奏失败：%s" % e)
-
-    def sync_global_auto(self):
-        p = self.autoplay_marker()
-        try:
-            self.global_auto.set(bool(p) and os.path.exists(p))
-        except Exception:
-            pass
 
     # ---------- status ----------
     def set_status(self, path, source):
@@ -739,7 +709,6 @@ class App:
         if not d:
             return
         save_cfg({"game": self.game_var.get().strip()})
-        self.sync_global_auto()
         if not os.path.isdir(d):
             return
         for name in sorted(os.listdir(d)):
