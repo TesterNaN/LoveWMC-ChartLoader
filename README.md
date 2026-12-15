@@ -123,7 +123,7 @@ CI 在 `.github/workflows/build.yml`，每次 push 会编译并上传 `version.d
 ## 已知限制
 
 - 谱面只有 4 轨；难度槽固定三个按钮。
-- 偏移按 0.8.91 Demo 版本固定，游戏更新后若函数头变化，日志会写 `prologue mismatch` 并自动停用对应功能。
+- 偏移按 2026-12-13 更新后的 Demo（Steam build 27314921）固定，游戏再更新后若函数头变化，日志会写 `prologue mismatch` 并自动停用对应功能；其余钩子按 il2cpp 方法名运行时解析。
 - 必须从 Steam 启动（游戏需要 Steam 初始化），或保留 `steam_appid.txt`。
 - 新增曲目后需要**重启游戏**才会出现在列表里；音频/封面/开关的改动在同一进程内即时生效。
 

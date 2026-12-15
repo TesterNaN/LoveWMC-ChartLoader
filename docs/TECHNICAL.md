@@ -24,8 +24,8 @@ Unity 的 il2cpp 游戏启动时，系统会从游戏目录和 System32 里加�
 
 | 用途 | RVA |
 |---|---|
-| `UnityEngine.Resources.Load(string, Type)` | `0x17c6b50` |
-| `UnityEngine.TextAsset.get_text()` | `0x17caf90` |
+| `UnityEngine.Resources.Load(string, Type)` | `0x1856480` |
+| `UnityEngine.TextAsset.get_text()` | `0x185a980` |
 | `AudioManager.PlayMusicBGMScheduled` | `0x2ca4f0` |
 | `DynamicAudioVisualizer.Update` | `0x31c830` |
 

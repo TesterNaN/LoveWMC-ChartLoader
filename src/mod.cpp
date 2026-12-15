@@ -1289,9 +1289,9 @@ static void InstallAudioHooks() {
 }
 
 // ---------------- install ----------------
-// RVAs for LoveWMC 0.8.91 (Unity 2021.3.8f1 / il2cpp metadata v29)
-static const uint32_t kResourcesLoadRva = 0x17c6b50;
-static const uint32_t kTextAssetGetTextRva = 0x17caf90;
+// RVAs for LoveWMC build 27314921 (2026-12-13 update; Unity 2021.3.8f1 / il2cpp metadata v29)
+static const uint32_t kResourcesLoadRva = 0x1856480;
+static const uint32_t kTextAssetGetTextRva = 0x185a980;
 
 static bool InstallPatches() {
     Log("install: waiting for GameAssembly");

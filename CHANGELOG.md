@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.2 - 2026-12-15
+
+### 游戏更新适配
+- 适配 2026-12-13 游戏更新（Steam build 27314921）：`Resources.Load` RVA `0x17c6b50 -> 0x1856480`，`TextAsset.get_text` `0x17caf90 -> 0x185a980`，函数头字节未变
+- 其余 il2cpp 钩子按方法名运行时解析，字段偏移（`autoPlayTestMode` 0x3CB、`AudioManager.bgmInstance` 0x18）复核未变
+
+
 ## v0.5.1 - 2026-12-03
 
 ### 文档
