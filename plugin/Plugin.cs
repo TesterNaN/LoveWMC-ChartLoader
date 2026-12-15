@@ -11,6 +11,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Diagnostics;
 using BepInEx;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
@@ -466,8 +467,10 @@ internal static unsafe class ChartLoader
         byte mark = 0;
         IntPtr* largs = stackalloc IntPtr[3];
         largs[0] = tex; largs[1] = arr; largs[2] = (IntPtr)(&mark);
+        var swc = Stopwatch.StartNew();
         p_runtime_invoke(m_loadimage, IntPtr.Zero, largs, out exc);
         if (exc != IntPtr.Zero) { L("cover: LoadImage failed"); return IntPtr.Zero; }
+        L("timing: cover LoadImage " + swc.ElapsedMilliseconds + "ms " + c.file);
         int tw = BoxedInt(m_tex_getw, tex);
         int th = BoxedInt(m_tex_geth, tex);
         if (tw <= 0 || th <= 0) { L("cover: bad size " + tw + "x" + th); return IntPtr.Zero; }
@@ -579,11 +582,18 @@ internal static unsafe class ChartLoader
         L("table " + outText.Length + " chars, " + songs.Count + " songs");
     }
 
+    static IntPtr g_coreSystemMi;
+    static bool g_fmodLoggedMissing;
+
     static void ResolveFmodApis()
     {
-        if (p_create_sound != null) return;
+        if (p_create_sound != null && g_fmodSystem != IntPtr.Zero) return;
+        if (p_create_sound == null)
+        {
         IntPtr fmod = LoadLibraryA("fmodstudio.dll");
-        if (fmod == IntPtr.Zero) { L("fmod: dll missing"); return; }
+        if (fmod == IntPtr.Zero)
+            fmod = LoadLibraryA(Path.Combine(ExeDir(), "LoveWMC_Data", "Plugins", "x86_64", "fmodstudio.dll"));
+        if (fmod == IntPtr.Zero) { if (!g_fmodLoggedMissing) { g_fmodLoggedMissing = true; L("fmod: dll missing"); } return; }
         p_get_format = Hf<pfn_sys_get_format>(fmod, "FMOD5_System_GetSoftwareFormat");
         p_get_master = Hf<pfn_sys_get_master>(fmod, "FMOD5_System_GetMasterChannelGroup");
         p_group_clock = Hf<pfn_group_clock>(fmod, "FMOD5_ChannelGroup_GetDSPClock");
@@ -602,20 +612,24 @@ internal static unsafe class ChartLoader
         p_channel_add_dsp = Hf<pfn_channel_add_dsp>(fmod, "FMOD5_Channel_AddDSP");
         p_dsp_get_param = Hf<pfn_dsp_get_param>(fmod, "FMOD5_DSP_GetParameterData");
         p_dsp_release = Hf<pfn_dsp_release>(fmod, "FMOD5_DSP_Release");
-        if (g_intptrClass == IntPtr.Zero) g_intptrClass = p_class_from_name(GetImage("mscorlib.dll"), "System", "IntPtr");
         if (p_create_sound == null) { L("fmod: exports missing"); return; }
-        IntPtr img = GetImage("FMODUnity.dll");
-        if (img == IntPtr.Zero) { L("fmod: no FMODUnity image"); return; }
-        IntPtr cls = p_class_from_name(img, "FMODUnity", "RuntimeManager");
-        IntPtr mi = cls != IntPtr.Zero ? p_class_get_method_from_name(cls, "get_CoreSystem", 0) : IntPtr.Zero;
-        if (mi == IntPtr.Zero) { L("fmod: get_CoreSystem missing"); return; }
+        if (g_intptrClass == IntPtr.Zero) g_intptrClass = p_class_from_name(GetImage("mscorlib.dll"), "System", "IntPtr");
+        } // end export load
+        if (g_coreSystemMi == IntPtr.Zero)
+        {
+            IntPtr img = GetImage("FMODUnity.dll");
+            if (img == IntPtr.Zero) { return; }
+            IntPtr cls = p_class_from_name(img, "FMODUnity", "RuntimeManager");
+            g_coreSystemMi = cls != IntPtr.Zero ? p_class_get_method_from_name(cls, "get_CoreSystem", 0) : IntPtr.Zero;
+            if (g_coreSystemMi == IntPtr.Zero) { L("fmod: get_CoreSystem missing"); return; }
+        }
         IntPtr exc;
-        IntPtr boxed = p_runtime_invoke(mi, IntPtr.Zero, null, out exc);
-        if (exc != IntPtr.Zero || boxed == IntPtr.Zero) { L("fmod: get_CoreSystem threw"); return; }
+        IntPtr boxed = p_runtime_invoke(g_coreSystemMi, IntPtr.Zero, null, out exc);
+        if (exc != IntPtr.Zero || boxed == IntPtr.Zero) { return; }
         IntPtr raw = p_object_unbox(boxed);
-        if (raw == IntPtr.Zero) { L("fmod: unbox failed"); return; }
+        if (raw == IntPtr.Zero) { return; }
         g_fmodSystem = *(IntPtr*)raw;
-        L("fmod: system " + g_fmodSystem);
+        if (g_fmodSystem != IntPtr.Zero) L("fmod: system " + g_fmodSystem);
     }
 
     // ---------------- audio ----------------
@@ -704,6 +718,7 @@ internal static unsafe class ChartLoader
 
     static bool StartCustomAudio(IntPtr audioManager, bool preview, string folder)
     {
+        var swAudio = Stopwatch.StartNew();
         ResolveFmodApis();
         if (g_fmodSystem == IntPtr.Zero || p_create_sound == null) { L("audio: fmod unavailable"); return false; }
         if (!g_audio.TryGetValue(folder, out AudioSong song)) return false;
@@ -722,8 +737,10 @@ internal static unsafe class ChartLoader
         }
         else
         {
+            var swOpen = Stopwatch.StartNew();
             int r = p_create_sound(g_fmodSystem, path, mode, IntPtr.Zero, &sound);
             if (r != 0 || sound == IntPtr.Zero) { L("audio: createSound=" + r); return false; }
+            L("timing: createSound " + swOpen.ElapsedMilliseconds + "ms " + path);
             lock (g_cs) g_soundCache[path] = sound;
         }
         int rate = 48000, spk = 0, raw2 = 0;
@@ -754,7 +771,7 @@ internal static unsafe class ChartLoader
         g_customLength = (float)(ms / 1000.0);
         g_customActive = true;
         if (!preview)
-            L("audio: playing " + path + " at clock " + startClock + " (t0 " + t0.ToString("F3") + ", len " + g_customLength.ToString("F2") + "s)");
+            L("audio: playing " + path + " at clock " + startClock + " (t0 " + t0.ToString("F3") + ", len " + g_customLength.ToString("F2") + "s, total " + swAudio.ElapsedMilliseconds + "ms)");
         return true;
     }
 
@@ -792,6 +809,9 @@ internal static unsafe class ChartLoader
 
     static bool InitializeMod()
     {
+        var swAll = Stopwatch.StartNew();
+        long swLast = 0;
+        void Lap(string tag) { L("timing: " + tag + " " + (swAll.ElapsedMilliseconds - swLast) + "ms"); swLast = swAll.ElapsedMilliseconds; }
         IntPtr domain = p_domain_get();
         if (domain == IntPtr.Zero) { L("init: no domain"); return false; }
         p_thread_attach(domain);
@@ -823,6 +843,7 @@ internal static unsafe class ChartLoader
             m_tex_geth = p_class_get_method_from_name(g_tex_base_class, "get_height", 0);
         }
         L("cover apis: " + m_tex_ctor2 + " " + m_loadimage + " " + m_sprite_create3);
+        Lap("engine");
 
         // field offsets, resolved from metadata (survive updates)
         IntPtr csImg = GetImage("Assembly-CSharp.dll");
@@ -832,6 +853,7 @@ internal static unsafe class ChartLoader
 
         m_audio_dsptime = ResolveAudioManagerMethod("get_DspTime", 0);
         g_mi_stop = ResolveAudioManagerMethod("StopMusicBGM", 0);
+        Lap("fields+audio");
 
         IntPtr donor = IntPtr.Zero;
         string[] donors = { "MusicGame/song_01/data_01", "musicgame/song_01/data_01",
@@ -843,16 +865,22 @@ internal static unsafe class ChartLoader
         }
         if (donor == IntPtr.Zero) { L("init: no donor TextAsset"); return false; }
         g_donor_cached_ptr = *(IntPtr*)(donor + 0x10);
+        Lap("donor");
 
         var songs = new List<ModSong>();
         ScanMods(songs);
         L("init: " + songs.Count + " mod songs");
+        Lap("scan");
         BuildEntries(songs);
+        Lap("entries");
         BuildCovers(songs);
         BuildAudioSongs(songs);
+        Lap("covers+audio");
         BuildTable(songs);
+        Lap("table");
         InstallAudioHooks();
-        L("init: complete");
+        Lap("hooks");
+        L("init: complete total=" + swAll.ElapsedMilliseconds + "ms");
         return true;
     }
 
@@ -942,6 +970,41 @@ internal static unsafe class ChartLoader
         InstallSite(g_loadSite, loadPtr, detourCommon, HOOK_LOAD);
         InstallSite(g_textSite, textPtr, detourCommon, HOOK_GETTEXT);
         L("install: patched " + loadPtr + " and " + textPtr);
+
+        // run the heavy init now, while the game is still on its startup screen,
+        // so the first chart load does not pay for it
+        Volatile.Write(ref g_initializing, 1);
+        bool ok;
+        lock (g_cs) { ok = InitializeMod(); }
+        if (ok) Volatile.Write(ref g_initialized, 1);
+        Volatile.Write(ref g_initializing, 0);
+        if (ok)
+        {
+            new Thread(WarmThread) { IsBackground = true }.Start();
+        }
+    }
+
+    static void WarmThread()
+    {
+        try
+        {
+            IntPtr domain = p_domain_get();
+            if (domain != IntPtr.Zero) p_thread_attach(domain);
+            var sw = Stopwatch.StartNew();
+            for (int i = 0; i < 600 && g_fmodSystem == IntPtr.Zero; i++)
+            {
+                ResolveFmodApis();
+                if (g_fmodSystem != IntPtr.Zero) break;
+                Thread.Sleep(100);
+            }
+            if (g_fmodSystem != IntPtr.Zero)
+            {
+                L("warm: fmod ready after " + sw.ElapsedMilliseconds + "ms");
+                StartPrefetch();
+            }
+            else L("warm: fmod never became available");
+        }
+        catch (Exception e) { L("warm exception: " + e); }
     }
 
     // ---------------- detours ----------------
