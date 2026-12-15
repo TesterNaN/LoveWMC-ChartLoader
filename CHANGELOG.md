@@ -4,7 +4,9 @@
 
 ### 游戏更新检测
 - 插件启动时校验 `GameAssembly.dll` 与 `global-metadata.dat` 的 SHA-256，与测试版本不一致时写 `mod.log` 并通过 BepInEx 输出警告
-- README / TECHNICAL 补充检测说明
+- 增加加载失败自检：记录缺失的类/方法/字段、钩子目标无效或函数头序言异常、relay 分配失败、模块初始化失败
+- 检测到更新且加载失败时弹窗提示前往仓库下载最新版（含失败项与 `mod.log` 路径）
+- README / TECHNICAL 补充检测与弹窗说明
 
 
 ## v0.6.2 - 2026-12-15

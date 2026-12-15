@@ -52,6 +52,8 @@ internal static unsafe class ChartLoader
     static extern bool VirtualFree(IntPtr addr, UIntPtr size, uint type);
     [DllImport("kernel32.dll")]
     static extern bool FlushInstructionCache(IntPtr process, IntPtr addr, UIntPtr size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
 
     static IntPtr GA => _ga;
     static IntPtr _ga;
@@ -281,14 +283,23 @@ internal static unsafe class ChartLoader
         return AllocNear(nearHint, code);
     }
 
-    static void InstallSite(PatchSite s, IntPtr target, IntPtr detourFn, int id)
+    static bool InstallSite(PatchSite s, IntPtr target, IntPtr detourFn, int id)
     {
-        if (target == IntPtr.Zero) { L("install: null target"); return; }
+        if (target == IntPtr.Zero) { L("install: null target"); AddFailure("hook target is null (id " + id + ")"); return false; }
         s.target = target;
         Marshal.Copy(target, s.orig, 0, 5);
+        byte b0 = s.orig[0];
+        if (b0 == 0xE9 || b0 == 0xEB || b0 == 0xE8 || b0 == 0xC3 || b0 == 0xCC || b0 == 0x00)
+        {
+            L("install: unexpected prologue " + b0.ToString("X2") + " at " + target + " (id " + id + ")");
+            AddFailure("hook prologue mismatch at 0x" + target.ToString("X") + " (id " + id + ")");
+            s.target = IntPtr.Zero;
+            return false;
+        }
         s.relay = BuildRelay(detourFn, id, target);
-        if (s.relay == IntPtr.Zero) { L("install: relay failed"); return; }
+        if (s.relay == IntPtr.Zero) { L("install: relay failed"); AddFailure("hook relay allocation failed (id " + id + ")"); return false; }
         PatchTarget(s);
+        return true;
     }
 
     // ---------------- state ----------------
@@ -323,6 +334,40 @@ internal static unsafe class ChartLoader
     static int g_rgmOff = -1;
     static int g_audioMgrBgmOff = -1;
     static bool g_tableLogged, g_tableMergedLogged;
+    static bool g_updateDetected;
+    static readonly List<string> g_failures = new List<string>();
+    static int g_popupShown;
+    static void AddFailure(string msg)
+    {
+        lock (g_failures)
+        {
+            if (g_failures.Contains(msg)) return;
+            g_failures.Add(msg);
+        }
+        L("failure: " + msg);
+    }
+    static void MaybeShowUpdateFailurePopup()
+    {
+        if (!g_updateDetected) return;
+        string[] items;
+        lock (g_failures) { if (g_failures.Count == 0) return; items = g_failures.ToArray(); }
+        if (Interlocked.Exchange(ref g_popupShown, 1) != 0) return;
+        string details = "";
+        for (int i = 0; i < items.Length && i < 8; i++) details += "- " + items[i] + "\n";
+        string msg = "LoveWMC 模组加载失败，可能是因为游戏版本更新，请前往仓库下载最新版：\n" +
+                     "https://github.com/TesterNaN/LoveWMC-ChartLoader/releases\n\n" +
+                     "失败项：\n" + details + "\n详情见 Mods\\LoveWMC\\mod.log";
+        L("game: showing update/failure popup (" + items.Length + " failures)");
+        new Thread(() =>
+        {
+            try
+            {
+                Thread.Sleep(800);
+                MessageBoxW(IntPtr.Zero, msg, "LoveWMC ChartLoader", 0x00040030);
+            }
+            catch { }
+        }) { IsBackground = true }.Start();
+    }
 
     // settings UI injection
     static bool g_uiInjected;
@@ -830,18 +875,18 @@ internal static unsafe class ChartLoader
         long swLast = 0;
         void Lap(string tag) { L("timing: " + tag + " " + (swAll.ElapsedMilliseconds - swLast) + "ms"); swLast = swAll.ElapsedMilliseconds; }
         IntPtr domain = p_domain_get();
-        if (domain == IntPtr.Zero) { L("init: no domain"); return false; }
+        if (domain == IntPtr.Zero) { L("init: no domain"); AddFailure("il2cpp domain missing"); return false; }
         p_thread_attach(domain);
 
         IntPtr coreImg = GetImage("UnityEngine.CoreModule.dll");
-        if (coreImg == IntPtr.Zero) { L("init: no CoreModule image"); return false; }
+        if (coreImg == IntPtr.Zero) { L("init: no CoreModule image"); AddFailure("UnityEngine.CoreModule.dll image missing"); return false; }
         g_textasset_class = p_class_from_name(coreImg, "UnityEngine", "TextAsset");
         IntPtr resourcesClass = p_class_from_name(coreImg, "UnityEngine", "Resources");
-        if (g_textasset_class == IntPtr.Zero || resourcesClass == IntPtr.Zero) { L("init: engine classes missing"); return false; }
+        if (g_textasset_class == IntPtr.Zero || resourcesClass == IntPtr.Zero) { L("init: engine classes missing"); AddFailure("TextAsset/Resources class missing"); return false; }
 
         g_texasset_get_text_mi = p_class_get_method_from_name(g_textasset_class, "get_text", 0);
         g_resources_load_mi = p_class_get_method_from_name(resourcesClass, "Load", 2);
-        if (g_texasset_get_text_mi == IntPtr.Zero || g_resources_load_mi == IntPtr.Zero) { L("init: methods missing"); return false; }
+        if (g_texasset_get_text_mi == IntPtr.Zero || g_resources_load_mi == IntPtr.Zero) { L("init: methods missing"); AddFailure("Resources.Load/get_text method missing"); return false; }
         g_type_textasset_obj = p_type_get_object(p_class_get_type(g_textasset_class));
 
         g_byte_class = p_class_from_name(GetImage("mscorlib.dll"), "System", "Byte");
@@ -860,6 +905,11 @@ internal static unsafe class ChartLoader
             m_tex_geth = p_class_get_method_from_name(g_tex_base_class, "get_height", 0);
         }
         L("cover apis: " + m_tex_ctor2 + " " + m_loadimage + " " + m_sprite_create3);
+        if (g_byte_class == IntPtr.Zero || g_tex2d_class == IntPtr.Zero || g_tex_base_class == IntPtr.Zero ||
+            g_sprite_class == IntPtr.Zero || imgConv == IntPtr.Zero ||
+            m_tex_ctor2 == IntPtr.Zero || m_loadimage == IntPtr.Zero || m_sprite_create3 == IntPtr.Zero ||
+            m_tex_getw == IntPtr.Zero || m_tex_geth == IntPtr.Zero)
+            AddFailure("cover sprite APIs missing");
         Lap("engine");
 
         // field offsets, resolved from metadata (survive updates)
@@ -867,9 +917,13 @@ internal static unsafe class ChartLoader
         g_rgmOff = FieldOffset(csImg, "", "RhythmGameManager", "autoPlayTestMode");
         g_audioMgrBgmOff = FieldOffset(csImg, "", "AudioManager", "bgmInstance");
         L("fields: autoPlayTestMode=" + g_rgmOff.ToString("X") + " bgmInstance=" + g_audioMgrBgmOff.ToString("X"));
+        if (g_rgmOff < 0) AddFailure("RhythmGameManager.autoPlayTestMode field missing");
+        if (g_audioMgrBgmOff < 0) AddFailure("AudioManager.bgmInstance field missing");
 
         m_audio_dsptime = ResolveAudioManagerMethod("get_DspTime", 0);
         g_mi_stop = ResolveAudioManagerMethod("StopMusicBGM", 0);
+        if (m_audio_dsptime == IntPtr.Zero) AddFailure("AudioManager.get_DspTime missing");
+        if (g_mi_stop == IntPtr.Zero) AddFailure("AudioManager.StopMusicBGM missing");
         Lap("fields+audio");
 
         IntPtr donor = IntPtr.Zero;
@@ -880,7 +934,7 @@ internal static unsafe class ChartLoader
             donor = RawResourcesLoad(d);
             if (donor != IntPtr.Zero) { L("init: donor " + d); break; }
         }
-        if (donor == IntPtr.Zero) { L("init: no donor TextAsset"); return false; }
+        if (donor == IntPtr.Zero) { L("init: no donor TextAsset"); AddFailure("donor TextAsset (song_01/data_01) missing"); return false; }
         g_donor_cached_ptr = *(IntPtr*)(donor + 0x10);
         Lap("donor");
 
@@ -919,11 +973,10 @@ internal static unsafe class ChartLoader
         void Hook(string name, int argc, PatchSite site, IntPtr detour, int id)
         {
             IntPtr mi = ResolveAudioManagerMethod(name, argc);
-            if (mi == IntPtr.Zero) { L("audio hook: " + name + " not found"); return; }
+            if (mi == IntPtr.Zero) { L("audio hook: " + name + " not found"); AddFailure("AudioManager." + name + " missing"); return; }
             IntPtr target = *(IntPtr*)mi;
-            if (target == IntPtr.Zero) { L("audio hook: " + name + " has no code pointer"); return; }
-            InstallSite(site, target, detour, id);
-            if (site.relay != IntPtr.Zero) L("audio hook: patched " + name);
+            if (target == IntPtr.Zero) { L("audio hook: " + name + " has no code pointer"); AddFailure("AudioManager." + name + " has no code pointer"); return; }
+            if (InstallSite(site, target, detour, id)) L("audio hook: patched " + name);
         }
 
         Hook("PlayMusicBGMScheduled", 2, g_playSchedSite, detourCommon, HOOK_PLAY_SCHED);
@@ -944,19 +997,17 @@ internal static unsafe class ChartLoader
             IntPtr mi = cls != IntPtr.Zero ? p_class_get_method_from_name(cls, "Update", 0) : IntPtr.Zero;
             if (mi != IntPtr.Zero && *(IntPtr*)mi != IntPtr.Zero)
             {
-                InstallSite(g_rgmSite, *(IntPtr*)mi, detourCommon, HOOK_RGM);
-                if (g_rgmSite.relay != IntPtr.Zero) L("autoplay hook: patched RGM.Update");
+                if (InstallSite(g_rgmSite, *(IntPtr*)mi, detourCommon, HOOK_RGM)) L("autoplay hook: patched RGM.Update");
             }
-            else L("autoplay hook: RGM.Update not found");
+            else { L("autoplay hook: RGM.Update not found"); AddFailure("RhythmGameManager.Update missing"); }
 
             cls = p_class_from_name(csImg, "", "DynamicAudioVisualizer");
             mi = cls != IntPtr.Zero ? p_class_get_method_from_name(cls, "GetSpectrumData", 1) : IntPtr.Zero;
             if (mi != IntPtr.Zero && *(IntPtr*)mi != IntPtr.Zero)
             {
-                InstallSite(g_visSite, *(IntPtr*)mi, detourCommon, HOOK_VIS);
-                if (g_visSite.relay != IntPtr.Zero) L("audio hook: patched GetSpectrumData");
+                if (InstallSite(g_visSite, *(IntPtr*)mi, detourCommon, HOOK_VIS)) L("audio hook: patched GetSpectrumData");
             }
-            else L("audio hook: GetSpectrumData not found");
+            else { L("audio hook: GetSpectrumData not found"); AddFailure("DynamicAudioVisualizer.GetSpectrumData missing"); }
 
             cls = p_class_from_name(csImg, "", "SettingManager");
             if (cls != IntPtr.Zero)
@@ -964,17 +1015,15 @@ internal static unsafe class ChartLoader
                 mi = p_class_get_method_from_name(cls, "InitializeMusicGamePanel", 0);
                 if (mi != IntPtr.Zero && *(IntPtr*)mi != IntPtr.Zero)
                 {
-                    InstallSite(g_settingInitSite, *(IntPtr*)mi, detourCommon, HOOK_SETTINGS_INIT);
-                    if (g_settingInitSite.relay != IntPtr.Zero) L("settings hook: patched InitializeMusicGamePanel");
+                    if (InstallSite(g_settingInitSite, *(IntPtr*)mi, detourCommon, HOOK_SETTINGS_INIT)) L("settings hook: patched InitializeMusicGamePanel");
                 }
-                else L("settings hook: InitializeMusicGamePanel not found");
+                else { L("settings hook: InitializeMusicGamePanel not found"); AddFailure("SettingManager.InitializeMusicGamePanel missing"); }
                 mi = p_class_get_method_from_name(cls, "ShowMusicGameSettings", 0);
                 if (mi != IntPtr.Zero && *(IntPtr*)mi != IntPtr.Zero)
                 {
-                    InstallSite(g_showMusicSite, *(IntPtr*)mi, detourCommon, HOOK_SHOW_MUSIC);
-                    if (g_showMusicSite.relay != IntPtr.Zero) L("settings hook: patched ShowMusicGameSettings");
+                    if (InstallSite(g_showMusicSite, *(IntPtr*)mi, detourCommon, HOOK_SHOW_MUSIC)) L("settings hook: patched ShowMusicGameSettings");
                 }
-                else L("settings hook: ShowMusicGameSettings not found");
+                else { L("settings hook: ShowMusicGameSettings not found"); AddFailure("SettingManager.ShowMusicGameSettings missing"); }
             }
             IntPtr uiImg = GetImage("UnityEngine.UI.dll");
             IntPtr toggleCls = uiImg != IntPtr.Zero ? p_class_from_name(uiImg, "UnityEngine.UI", "Toggle") : IntPtr.Zero;
@@ -983,10 +1032,9 @@ internal static unsafe class ChartLoader
                 IntPtr miToggle = p_class_get_method_from_name(toggleCls, "Set", 2);
                 if (miToggle != IntPtr.Zero && *(IntPtr*)miToggle != IntPtr.Zero)
                 {
-                    InstallSite(g_toggleSetSite, *(IntPtr*)miToggle, detourCommon, HOOK_TOGGLE_SET);
-                    if (g_toggleSetSite.relay != IntPtr.Zero) L("settings hook: patched Toggle.Set");
+                    if (InstallSite(g_toggleSetSite, *(IntPtr*)miToggle, detourCommon, HOOK_TOGGLE_SET)) L("settings hook: patched Toggle.Set");
                 }
-                else L("settings hook: Toggle.Set not found");
+                else { L("settings hook: Toggle.Set not found"); AddFailure("UnityEngine.UI.Toggle.Set missing"); }
             }
         }
     }
@@ -1296,6 +1344,7 @@ internal static unsafe class ChartLoader
         }
         else
         {
+            g_updateDetected = true;
             string msg = "游戏已更新（GameAssembly " + (sameGa ? "一致" : "已变化") +
                          "，global-metadata " + (sameMeta ? "一致" : "已变化") +
                          "）；模组按类名/方法名运行时解析，若功能异常请查看 mod.log";
@@ -1314,24 +1363,25 @@ internal static unsafe class ChartLoader
         try { File.Delete(g_logPath); } catch { }
         L("LoveWMC chart loader starting (BepInEx plugin)");
 
-        ResolveIl2cpp();
+        try { ResolveIl2cpp(); } catch (Exception e) { L("boot: il2cpp resolve failed: " + e.Message); AddFailure("il2cpp exports missing: " + e.Message); try { CheckGameVersion(); } catch { } MaybeShowUpdateFailurePopup(); return; }
         try { CheckGameVersion(); } catch (Exception e) { L("game: version check failed: " + e.Message); }
 
         IntPtr coreImg = GetImage("UnityEngine.CoreModule.dll");
         IntPtr textasset = p_class_from_name(coreImg, "UnityEngine", "TextAsset");
         IntPtr resources = p_class_from_name(coreImg, "UnityEngine", "Resources");
-        if (textasset == IntPtr.Zero || resources == IntPtr.Zero) { L("boot: engine classes missing"); return; }
+        if (textasset == IntPtr.Zero || resources == IntPtr.Zero) { L("boot: engine classes missing"); AddFailure("TextAsset/Resources class missing"); MaybeShowUpdateFailurePopup(); return; }
         IntPtr getText = p_class_get_method_from_name(textasset, "get_text", 0);
         IntPtr load = p_class_get_method_from_name(resources, "Load", 2);
-        if (getText == IntPtr.Zero || load == IntPtr.Zero) { L("boot: methods missing"); return; }
+        if (getText == IntPtr.Zero || load == IntPtr.Zero) { L("boot: methods missing"); AddFailure("Resources.Load/get_text missing"); MaybeShowUpdateFailurePopup(); return; }
         IntPtr loadPtr = *(IntPtr*)load;
         IntPtr textPtr = *(IntPtr*)getText;
-        if (loadPtr == IntPtr.Zero || textPtr == IntPtr.Zero) { L("boot: null code pointer"); return; }
+        if (loadPtr == IntPtr.Zero || textPtr == IntPtr.Zero) { L("boot: null code pointer"); AddFailure("Resources.Load/get_text has no code pointer"); MaybeShowUpdateFailurePopup(); return; }
 
         IntPtr detourCommon = (IntPtr)(delegate* unmanaged<ulong*, int, IntPtr>)&DetourCommon;
-        InstallSite(g_loadSite, loadPtr, detourCommon, HOOK_LOAD);
-        InstallSite(g_textSite, textPtr, detourCommon, HOOK_GETTEXT);
-        L("install: patched " + loadPtr + " and " + textPtr);
+        bool okLoad = InstallSite(g_loadSite, loadPtr, detourCommon, HOOK_LOAD);
+        bool okText = InstallSite(g_textSite, textPtr, detourCommon, HOOK_GETTEXT);
+        if (okLoad && okText) L("install: patched " + loadPtr + " and " + textPtr);
+        else AddFailure("Resources.Load/TextAsset.get_text hook install failed");
 
         // run the heavy init now, while the game is still on its startup screen,
         // so the first chart load does not pay for it
@@ -1344,6 +1394,8 @@ internal static unsafe class ChartLoader
         {
             new Thread(WarmThread) { IsBackground = true }.Start();
         }
+        else AddFailure("module init failed");
+        MaybeShowUpdateFailurePopup();
     }
 
     static void WarmThread()
@@ -1433,7 +1485,9 @@ internal static unsafe class ChartLoader
                 bool ok;
                 lock (g_cs) { ok = InitializeMod(); }
                 if (ok) Volatile.Write(ref g_initialized, 1);
+                else AddFailure("module init failed");
                 Volatile.Write(ref g_initializing, 0);
+                if (!ok) MaybeShowUpdateFailurePopup();
                 ready = Volatile.Read(ref g_initialized) != 0;
             }
         }

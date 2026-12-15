@@ -97,3 +97,24 @@ FMOD_Studio_EventInstance_Stop  停掉游戏原本的 BGM
 任一哈希变化时在 `mod.log` 写 `game: UPDATE DETECTED`，同时通过 BepInEx 写 `LogWarning`。
 检测只做提示，不阻止加载：大部分钩子和字段都是运行时按名字解析的，通常更新后仍可工作；
 如果功能异常，按 `mod.log` 里缺失的类名/方法名/字段名改 `plugin/Plugin.cs` 即可。
+
+### 加载失败自检
+
+启动时会把以下失败逐条记到 `mod.log` 的 `failure:` 行：
+
+- 必需的类/方法/字段解析失败（`TextAsset`、`Resources.Load`、`get_text`、`AudioManager` 方法、`RhythmGameManager.Update`、`DynamicAudioVisualizer.GetSpectrumData`、`SettingManager` 方法、`Toggle.Set`、`RPG` 字段等）
+- 5 字节钩子目标代码指针为空、函数头前 5 字节不是可覆盖的序言（以 `E9`/`EB`/`E8`/`C3`/`CC`/`00` 开头会拒绝安装并记录）、relay 分配失败、`InitializeMod` 失败
+
+**同时满足**「检测到游戏更新（哈希不一致）」和「失败列表非空」时，插件会在后台线程调用
+`MessageBoxW` 弹出一次提示：
+
+```
+LoveWMC 模组加载失败，可能是因为游戏版本更新，请前往仓库下载最新版：
+https://github.com/TesterNaN/LoveWMC-ChartLoader/releases
+
+失败项：
+- ...
+详情见 Mods\LoveWMC\mod.log
+```
+
+游戏没有更新（哈希一致）或所有依赖都解析成功时不会弹窗，只写日志。
