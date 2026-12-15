@@ -33,6 +33,6 @@ echo [*] linking
 link /nologo /DLL /DEF:version_exports.def mod.obj proxy.obj version_orig.lib /OUT:version.dll /SUBSYSTEM:WINDOWS || exit /b 1
 
 echo.
-echo [ok] built src\version.dll
+echo [ok] built legacy\native\version.dll
 echo      copy it next to LoveWMC.exe together with bin\version_orig.dll
 exit /b 0

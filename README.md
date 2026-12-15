@@ -105,59 +105,67 @@ SPEED,3.243,1.0000     # SPEED,时间(秒),倍率[,保持到秒]
 
 ## 从源码构建
 
-需要 Visual Studio 2022（或更新的 MSVC 工具链，x64）。
+模组是 BepInEx 6 (IL2CPP) 插件，源码在 `plugin/`。
+
+需要 .NET SDK 6+，并准备一份 BepInEx 6 bleeding edge（Unity.IL2CPP, win-x64）解压目录：
 
 ```bat
-cd src
+cd plugin
+set BEPINEX_CORE=C:\path\to\BepInEx\core
 build.bat
 ```
 
-产出 `src\version.dll`，复制到游戏目录即可。构建流程：
+产物是 `plugin\bin\Release\net6.0\LoveWMC.ChartLoader.dll`。也可以直接复制仓库里的
+`bin\LoveWMC.ChartLoader.dll` 到 `BepInEx\plugins\`。
 
-1. `lib` 从 `version_orig.def` 生成导入库 `version_orig.lib`
-2. `cl` 编译 `mod.cpp` + `proxy.cpp`（`/MT` 静态运行库）
-3. `link` 用 `version_exports.def` 导出 17 个 `version.dll` 同名接口，全部转发到 `version_orig.dll`
+导入器 exe 需要 Python 3.12 + PyInstaller：
 
-CI 在 `.github/workflows/build.yml`，每次 push 会编译并上传 `version.dll` 构建产物。
+```bat
+cd tools
+build_exe.bat
+```
+
+CI 在 `.github/workflows/build.yml`：push 时编译插件 + 导入器 exe 并打包
+`LoveWMC-ChartLoader.zip` 作为 artifact；推 tag 时自动把 zip 挂到对应 Release。
 
 ## 实现要点
 
-- **代理 DLL**：游戏加载 `version.dll` 时我们先接管，17 个导出全部转发给 `version_orig.dll`，行为与原版一致。
-- **固定偏移打补丁**：给 `UnityEngine.Resources.Load(string, Type)` 和 `UnityEngine.TextAsset.get_text()` 打 5 字节 `jmp`，跳到模块自己分配的 relay；打补丁前校验函数头字节，不匹配就停用对应功能而不是崩游戏。
-- **惰性初始化**：第一次被拦截的调用才解析 il2cpp 类、扫描曲目、合并曲目表，避开启动期竞态。
+- **BepInEx 加载**：`winhttp.dll` doorstop 启动 .NET 6 运行时加载插件，不修改游戏原始文件。
+- **运行期解析**：所有钩子和字段偏移都通过 `GameAssembly.dll` 导出的 il2cpp API 按类名/方法名解析，游戏更新换了地址不需要改 RVA。
+- **5 字节 relay 钩子**：`E9 <rel32>` 跳到近地址 relay，保存易失寄存器后进 C# dispatcher；放行时临时还原原函数头 5 字节再调用。
+- **初始化时机**：插件加载阶段完成类解析、曲目扫描、曲目表合并、钩子安装；同时后台线程等 FMOD 就绪后预取曲目音频，避免首次加载卡顿。
 - **伪造 TextAsset**：借一个内置谱面的 native 指针 + 托管字符串，返回给游戏一个“看起来正常”的 TextAsset。
 - **曲目表按内容识别**：`get_text` 返回的表头是 `Id\tLock\tmusic...` 时替换成合并后的表，不依赖对象地址。
 - **音频**：托管 `AudioClip` 相关 API 在该版本被裁剪，改为直接调用 `fmodstudio.dll` 的 FMOD Core 接口，排程在游戏同一个 DSP 时钟上。
 - **封面**：运行时建 `Texture2D` + `Sprite` 返回给 `Resources.Load`，切场景后失效会重建。
+- **设置页开关**：克隆原 `SkipToggle` / `SkipText` 到音游设置面板，禁用克隆体上的 `LocalizedText` 后写入「自动演奏」，通过 `Toggle.Set` 钩子同步 `autoplay_all.txt`。
 
 ## 已知限制
 
 - 谱面只有 4 轨；难度槽固定三个按钮。
-- 偏移按 2026-12-13 更新后的 Demo（Steam build 27314921）固定，游戏再更新后若函数头变化，日志会写 `prologue mismatch` 并自动停用对应功能；其余钩子按 il2cpp 方法名运行时解析。
+- 分发的 BepInEx 固定为 be.793（IL2CPP win-x64）；插件使用 5 字节函数头跳转，依赖被钩函数开头 5 字节可覆盖。
 - 必须从 Steam 启动（游戏需要 Steam 初始化），或保留 `steam_appid.txt`。
-- 新增曲目后需要**重启游戏**才会出现在列表里；音频/封面/开关的改动在同一进程内即时生效。
+- 新增曲目后需要**重启游戏**才会出现在列表里；音频/封面/自动演奏开关的改动在同一进程内即时生效。
 
 ## 源码
 
-`src/` 里就是完整源码，没有二进制黑盒：
+- `plugin/Plugin.cs` —— 插件本体（钩子、谱面/音频/封面、设置页开关）
+- `plugin/LoveWMC.ChartLoader.csproj`、`plugin/build.bat` —— 构建脚本
+- `legacy/native/` —— 旧的 `version.dll` 代理方案源码与二进制，仅作参考
+- `tools/` —— 谱面转换、校验、导入器 GUI、exe 构建脚本
 
-- `src/mod.cpp`   —— 加载器本体（代理、钩子、谱面/音频/封面）
-- `src/proxy.cpp` —— 17 个导出转发
-- `src/*.def`     —— 导出表
-- `src/build.bat` —— 一条命令编出 `version.dll`
-
-技术细节见 [docs/TECHNICAL.md](docs/TECHNICAL.md)，安全说明（这个 DLL 不联网、不碰游戏文件）
-见 [docs/SECURITY.md](docs/SECURITY.md)。
+技术细节见 [docs/TECHNICAL.md](docs/TECHNICAL.md)，安全说明见 [docs/SECURITY.md](docs/SECURITY.md)。
 
 ## 目录结构
 
 ```
-bin/       发布用的 DLL
-docs/      技术细节、安全说明
-src/       模组源码与构建脚本
-tools/     谱面转换、校验、导入器 GUI
-samples/   示例曲目
-shots/     封面图
+bin/        预编译插件 LoveWMC.ChartLoader.dll
+plugin/     BepInEx 插件源码与构建脚本
+legacy/     旧版 version.dll 方案（仅存档）
+docs/       技术细节、安全说明
+tools/      谱面转换、校验、导入器 GUI
+samples/    示例曲目
+shots/      封面图
 ```
 
 ## License

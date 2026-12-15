@@ -21,15 +21,15 @@ BepInEx 6 bleeding edge 的 IL2CPP 分支自带 doorstop（`winhttp.dll` 代理�
 
 ## 3. 钩子怎么装
 
-每个钩子 5 个字节：`E9 <rel32>` 跳到模块启动时用 `VirtualAlloc` 分配的 relay。
+每个钩子 5 个字节：`E9 <rel32>` 跳到模块用 `VirtualAlloc` 在附近分配的 relay。
 relay 做三件事：
 
-1. 保存会被破坏的易失寄存器
-2. 把上下文交给 `DetourCommon(regs, id)`
-3. 恢复寄存器，跳回原函数 + 5 继续执行
+1. 保存会被破坏的易失寄存器（及标志位）
+2. 把上下文交给 C# 的 `DetourCommon(regs, id)`
+3. 恢复寄存器后直接返回调用方（返回原函数的值）
 
-“放行”时的做法是：临时把原函数头 5 字节还原 → 调原函数 → 再打回去，全程在同一个
-临界区（`g_cs`）里，避免多线程下别的线程跳进半销毁的 relay。
+“放行”时的做法是：临时把原函数头 5 字节还原 → 直接调原函数 → 再打回 5 字节跳转，
+全程在同一个临界区（`g_cs`）里。
 
 `DetourDouble` / `DetourFloat` 用来处理 xmm0 返回值的函数（比如 `GetMusicBGMLength`）。
 
@@ -74,12 +74,13 @@ FMOD_Studio_EventInstance_Stop  停掉游戏原本的 BGM
 再用 `Sprite.Create` 包一层返回；同样用 gchandle 钉住防止被回收。
 切场景后 Sprite 可能失效，所以在每次谱面加载时把缓存全部作废，下次重新生成。
 
-## 7. 这个 DLL 不做什么
+## 7. 插件不做什么
 
 - 不联网：没有任何 socket / http 调用，没有 `WinINet`、`urlmon` 引用
-- 不读游戏以外的文件：只读 `Mods\LoveWMC\` 下的曲目、写 `Mods\LoveWMC\mod.log`
-- 不改游戏文件：`GameAssembly.dll`、`resources.assets` 都不动
-- 不注入别的进程：只在自己被加载的进程里干活
-- 卸载：删掉 `version.dll` 和 `version_orig.dll` 即恢复原状
+- 不读游戏以外的文件：只读写 `Mods\LoveWMC\` 下的曲目、日志和自动演奏标记
+- 不改游戏文件：`GameAssembly.dll`、`resources.assets` 都不动，钩子只在内存中
+- 不注入别的进程：只被 BepInEx 加载进游戏进程
+- 卸载：删掉 `BepInEx`、`dotnet`、`winhttp.dll`、`doorstop_config.ini` 和 `Mods\LoveWMC` 即恢复原状
 
-想验证的话：`dumpbin /imports version.dll` 看导入表，或者直接读 `src/mod.cpp`。
+想验证的话：`dumpbin /imports BepInEx\plugins\LoveWMC.ChartLoader.dll` 看导入表
+（只有 `KERNEL32.dll` 和 .NET 运行时符号），或者直接读 `plugin/Plugin.cs`。

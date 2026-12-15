@@ -81,9 +81,6 @@ internal static unsafe class ChartLoader
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_runtime_invoke(IntPtr method, IntPtr obj, IntPtr* args, out IntPtr exc);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_array_new(IntPtr klass, UIntPtr length);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_object_unbox(IntPtr obj);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_object_get_class(IntPtr obj);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_class_get_name(IntPtr cls);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr fn_class_get_namespace(IntPtr cls);
 
     static fn_domain_get p_domain_get;
     static fn_thread_attach p_thread_attach;
@@ -101,9 +98,6 @@ internal static unsafe class ChartLoader
     static fn_runtime_invoke p_runtime_invoke;
     static fn_array_new p_array_new;
     static fn_object_unbox p_object_unbox;
-    static fn_object_get_class p_object_get_class;
-    static fn_class_get_name p_class_get_name;
-    static fn_class_get_namespace p_class_get_namespace;
 
     // FMOD exports
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_sys_get_format(IntPtr sys, int* rate, int* spk, int* raw);
@@ -180,7 +174,7 @@ internal static unsafe class ChartLoader
     const int HOOK_LOAD = 0, HOOK_GETTEXT = 1, HOOK_PLAY_SCHED = 2, HOOK_PLAY_DATA_SCHED = 3,
         HOOK_STARTTIME = 4, HOOK_STOP = 5, HOOK_PAUSE = 6, HOOK_SEEK = 7,
         HOOK_DSP = 8, HOOK_BGMLEN = 9, HOOK_PLAYDATA = 10, HOOK_VIS = 11, HOOK_PLAYING = 12, HOOK_RGM = 13,
-        HOOK_SETTINGS_INIT = 14, HOOK_SETTINGS_UPDATE = 15, HOOK_TOGGLE_SET = 16, HOOK_SHOW_MUSIC = 17, HOOK_REFRESH_TEXTS = 18;
+        HOOK_SETTINGS_INIT = 14, HOOK_TOGGLE_SET = 16, HOOK_SHOW_MUSIC = 17;
 
     sealed class PatchSite
     {
@@ -205,10 +199,8 @@ internal static unsafe class ChartLoader
     static readonly PatchSite g_dspSite = new PatchSite();
     static readonly PatchSite g_visSite = new PatchSite();
     static readonly PatchSite g_settingInitSite = new PatchSite();
-    static readonly PatchSite g_settingUpdateSite = new PatchSite();
     static readonly PatchSite g_toggleSetSite = new PatchSite();
     static readonly PatchSite g_showMusicSite = new PatchSite();
-    static readonly PatchSite g_refreshTextSite = new PatchSite();
     static readonly object g_cs = new object();
 
     static void WriteJump(IntPtr from, IntPtr to)
@@ -335,9 +327,9 @@ internal static unsafe class ChartLoader
     static bool g_uiInjected;
     static bool g_uiToggleState;
     static IntPtr g_uiToggle, g_uiText;
-    static IntPtr m_instantiate2, m_get_component, m_get_components, m_text_set_text, m_toggle_set_isOn, m_transform_set_last;
+    static IntPtr m_instantiate2, m_get_component, m_text_set_text, m_toggle_set_isOn, m_transform_set_last;
     static IntPtr m_toggle_get_isOn, m_transform_get_parent, m_transform_get_child, m_component_get_go, m_component_get_transform;
-    static IntPtr m_text_get_text, m_transform_set_position, m_transform_child_count, m_rect_set_size, g_uiToggleLabelText;
+    static IntPtr m_transform_set_position, m_transform_child_count, m_rect_set_size, g_uiToggleLabelText;
     static string g_uiLabelText = "自动演奏", g_uiToggleLabel = "";
     static IntPtr g_textClass, g_toggleClass;
     static int g_smSkipToggleOff = -1, g_smMusicGameGroupOff = -1;
@@ -820,9 +812,6 @@ internal static unsafe class ChartLoader
         p_runtime_invoke = H<fn_runtime_invoke>("il2cpp_runtime_invoke");
         p_array_new = H<fn_array_new>("il2cpp_array_new");
         p_object_unbox = H<fn_object_unbox>("il2cpp_object_unbox");
-        p_object_get_class = H<fn_object_get_class>("il2cpp_object_get_class");
-        p_class_get_name = H<fn_class_get_name>("il2cpp_class_get_name");
-        p_class_get_namespace = H<fn_class_get_namespace>("il2cpp_class_get_namespace");
     }
 
     static int FieldOffset(IntPtr img, string ns, string cls, string field)
@@ -1027,9 +1016,7 @@ internal static unsafe class ChartLoader
         g_toggleClass = p_class_from_name(ui, "UnityEngine.UI", "Toggle");
         m_instantiate2 = p_class_get_method_from_name(objectCls, "Instantiate", 2);
         m_get_component = p_class_get_method_from_name(goCls, "GetComponent", 1);
-        m_get_components = p_class_get_method_from_name(goCls, "GetComponents", 1);
         m_text_set_text = p_class_get_method_from_name(g_textClass, "set_text", 1);
-        m_text_get_text = p_class_get_method_from_name(g_textClass, "get_text", 0);
         m_toggle_set_isOn = p_class_get_method_from_name(g_toggleClass, "set_isOn", 1);
         m_toggle_get_isOn = p_class_get_method_from_name(g_toggleClass, "get_isOn", 0);
         m_transform_set_last = p_class_get_method_from_name(trCls, "SetAsLastSibling", 0);
