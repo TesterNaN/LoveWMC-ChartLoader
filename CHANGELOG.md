@@ -1,6 +1,6 @@
 # Changelog
 
-## 未发布
+## v0.6.4 - 2026-12-26
 
 ### 音频音量与预览淡入修复
 - 自制谱音乐通过 `FMOD_Studio_VCA_GetVolume` 读取 `vcaMaster` × `vcaMusicBGM` 并设置到 FMOD Core Channel；游玩中每帧同步，设置界面音量滑块生效
