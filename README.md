@@ -65,6 +65,17 @@ python tools/osu2lwmc.py "Some Song [4K].osu" -o "game/Mods/LoveWMC/songs/mysong
     --name "Some Song" --composer "Artist" --chart "Mapper" --lv 12 --difficulty 3 --music test
 ```
 
+Malody V 的 `.mc` 谱面（支持正/负/零流速、BPM 变化与长按）：
+
+```bash
+python tools/mc2lwmc.py "Symphony Op.1 -CHAOS-\1623402464.mc" -o "game/Mods/LoveWMC/songs/symphony/data_01.txt" \
+    --name "Symphony Op.1 -CHAOS-" --composer "Laur" --chart "CCgame" --lv 24 --difficulty 3 --music test
+```
+
+- Malody `scroll` 是倍率（可为负或 0），按 `scroll × BPM / 起始 BPM` 换算成 LoveWMC 的 `SPEED` 倍率（`--no-bpm-scale` 可关闭 BPM 归一化）；BPM 变化点也会生成对应的 `SPEED` 事件
+- 自动读取 BGM note 的 `offset`（毫秒）并加到所有时间上（`--no-offset` 关闭，`--offset N` 覆盖），以便音频从 0 起播时对齐
+- 音频与封面需要自行放到同一曲目文件夹（`audio.ogg/mp3`、`bg.jpg/png`）
+
 或者用图形界面：
 
 ```
@@ -155,7 +166,7 @@ CI 在 `.github/workflows/build.yml`：push 时编译插件 + 导入器 exe 并�
 - `plugin/Plugin.cs` —— 插件本体（钩子、谱面/音频/封面、设置页开关）
 - `plugin/LoveWMC.ChartLoader.csproj`、`plugin/build.bat` —— 构建脚本
 - `legacy/native/` —— 旧的 `version.dll` 代理方案源码与二进制，仅作参考
-- `tools/` —— 谱面转换、校验、导入器 GUI、exe 构建脚本
+- `tools/` —— 谱面转换（osu / MalodyV）、校验、导入器 GUI、exe 构建脚本
 
 技术细节见 [docs/TECHNICAL.md](docs/TECHNICAL.md)，安全说明见 [docs/SECURITY.md](docs/SECURITY.md)。
 

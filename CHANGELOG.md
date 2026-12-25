@@ -1,5 +1,13 @@
 # Changelog
 
+## 未发布
+
+### Malody V 谱面转换器
+- 新增 `tools/mc2lwmc.py`：把 Malody V `.mc` 转为 LoveWMC 谱面文本，支持长按、BPM 变化、正/负/零 `scroll` 流速、BGM `offset`
+- `scroll` 默认按 `scroll × BPM / 起始 BPM` 映射为 `SPEED` 倍率，并随 BPM 变化生成事件；可选 `--no-bpm-scale`、`--offset`、`--no-offset`
+- 用 `Symphony Op.1 -CHAOS-`（MalodyV RC 2.0）实测转换：1017 个可玩音符（265 个长按）、413 个 SPEED 事件，含 152 个负流速、8 个零流速，游戏内自动演奏运行正常
+
+
 ## v0.6.4 - 2026-12-26
 
 ### 音频音量与预览淡入修复
