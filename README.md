@@ -18,6 +18,7 @@ Charts, audio and cover art are read at runtime from `Mods/LoveWMC/songs/`.
 | 导入器 GUI | `tools/lwmc_importer.py`，把 osu!mania 谱面一键转成游戏曲目 |
 | 选曲试听 | 自制曲在选曲界面有预览音频，切歌自动停 |
 | 自动演奏 | 游戏 设置 →「音游设置」底部的「自动演奏」开关，与 `Mods/LoveWMC/autoplay_all.txt` 文件联动 |
+| 音频音量/预览淡入 | 自制谱音乐遵循主音量 × 音游音乐音量设置；选曲预览按游戏原逻辑从 30s（曲长>35s）或 0s 起播并 0.8s 淡入，曲终自动重播；游玩音乐不淡入 |
 | 更新检测 | 启动时计算 `GameAssembly.dll` / `global-metadata.dat` 的 SHA-256，与测试过的版本不一致时在 `mod.log` 和 BepInEx 日志写 `UPDATE DETECTED` 警告；若同时有钩子挂不上/类名方法名对不上，弹窗提示“模组加载失败，可能是因为游戏版本更新，请前往仓库下载最新版” |
 
 ## 安装

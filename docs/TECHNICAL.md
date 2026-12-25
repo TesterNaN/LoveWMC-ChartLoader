@@ -67,6 +67,18 @@ FMOD_Studio_EventInstance_Stop  停掉游戏原本的 BGM
 
 判定线用的是 DSP 时钟，所以自制音频和谱面不会漂。
 
+### 音量与预览淡入
+
+自制音频走 FMOD Core 的 `Channel`，不经过 Studio 的 VCA / EventInstance，所以游戏自身的音量设置和预览淡入默认影响不到它。插件按游戏代码补齐：
+
+- **音量设置**：运行时按字段名取 `AudioManager.vcaMaster`、`AudioManager.vcaMusicBGM`，用 `FMOD_Studio_VCA_GetVolume` 读出主音量与音游音乐音量，设为 `Channel_SetVolume` 的目标值（两者乘积）。`RhythmGameManager.Update` 每帧重读一次，游玩中拖动音量滑块即时生效。
+- **预览界面淡入**（只作用于选曲预览，游玩音乐无淡入）：
+  - 游戏 `MusicDataManager.PlaySelectedMusicPreview()` 调 `AudioManager.PlayMusicDataBGM()`，随后 `StartPreviewFromConfiguredTime()` 启动 `SetPlaybackTo30Seconds` 协程：等 `IsMusicBGMPlaying()` 为真；读 `GetMusicBGMLength()`；长度 >35s 时从 30s 开始，否则从 0 开始；`SetMusicBGMVolume(0)` → `SeekMusicBGM(offset*1000)` → 每帧 `fadeElapsed += Time.deltaTime`、`SetMusicBGMVolume(clamp01(fadeElapsed/0.8))`；0.8s 后恢复 `SetMusicBGMVolume(1)`。
+  - 插件为 `AudioManager.SetMusicBGMVolume(float)` 装了带 xmm1 捕获的 5 字节 relay 钩子，记录游戏传入的淡入系数并乘到自制 Channel 的音量上；`SeekMusicBGM(int ms)` 对自制频道执行 `FMOD5_Channel_SetPosition` 并修正起始 DSP 时间；`IsMusicBGMPlaying()` 查询 `FMOD5_Channel_IsPlaying`，曲终返回 false，游戏的 `UpdatePreviewLoop` 会按原逻辑重新调用 `PlaySelectedMusicPreview` 实现循环。
+  - `PlayMusicBGM` 与 `PlayMusicDataBGM` 使用各自的钩子 id / PatchSite，互不串线。
+
+游玩音乐由 `PlayMusicDataBGMScheduled` 在 DSP 时钟排程，保持原游戏行为不做淡入。
+
 ## 6. 封面
 
 游戏用 `Resources.Load<Sprite>("MusicGame/<文件夹>/bg")` 取封面。

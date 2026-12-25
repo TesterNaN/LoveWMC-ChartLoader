@@ -1,5 +1,14 @@
 # Changelog
 
+## 未发布
+
+### 音频音量与预览淡入修复
+- 自制谱音乐通过 `FMOD_Studio_VCA_GetVolume` 读取 `vcaMaster` × `vcaMusicBGM` 并设置到 FMOD Core Channel；游玩中每帧同步，设置界面音量滑块生效
+- 选曲预览改为跟随游戏 `MusicDataManager` 的 `SetPlaybackTo30Seconds` 协程：`SetMusicBGMVolume` 钩子捕获淡入系数（0→1，0.8s 线性），`SeekMusicBGM` 控制自定义音频起点（曲长>35s 从 30s，否则 0s），`IsMusicBGMPlaying` 查询真实播放状态以支持曲终重播
+- 修复 `PlayMusicBGM` 与 `PlayMusicDataBGM` 共用同一 PatchSite 的问题
+- 游玩音乐（`PlayMusicDataBGMScheduled`）保持无淡入
+
+
 ## v0.6.3 - 2026-12-15
 
 ### 游戏更新检测

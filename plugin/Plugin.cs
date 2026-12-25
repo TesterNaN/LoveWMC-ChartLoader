@@ -121,6 +121,8 @@ internal static unsafe class ChartLoader
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_channel_add_dsp(IntPtr ch, int idx, IntPtr dsp);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_dsp_get_param(IntPtr dsp, int idx, IntPtr* data, uint* len, IntPtr* outLen, int outLenSize);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_dsp_release(IntPtr dsp);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_vca_get_volume(IntPtr vca, float* volume, float* finalVolume);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int pfn_channel_set_volume(IntPtr ch, float volume);
 
     static pfn_sys_get_format p_get_format;
     static pfn_sys_get_master p_get_master;
@@ -140,6 +142,9 @@ internal static unsafe class ChartLoader
     static pfn_channel_add_dsp p_channel_add_dsp;
     static pfn_dsp_get_param p_dsp_get_param;
     static pfn_dsp_release p_dsp_release;
+    static pfn_vca_get_volume p_vca_get_volume;
+    static pfn_channel_set_volume p_channel_setvol;
+    static IntPtr g_captureSlot;
 
     static T Hf<T>(IntPtr fmod, string name) where T : Delegate
     {
@@ -177,7 +182,7 @@ internal static unsafe class ChartLoader
     const int HOOK_LOAD = 0, HOOK_GETTEXT = 1, HOOK_PLAY_SCHED = 2, HOOK_PLAY_DATA_SCHED = 3,
         HOOK_STARTTIME = 4, HOOK_STOP = 5, HOOK_PAUSE = 6, HOOK_SEEK = 7,
         HOOK_DSP = 8, HOOK_BGMLEN = 9, HOOK_PLAYDATA = 10, HOOK_VIS = 11, HOOK_PLAYING = 12, HOOK_RGM = 13,
-        HOOK_SETTINGS_INIT = 14, HOOK_TOGGLE_SET = 16, HOOK_SHOW_MUSIC = 17;
+        HOOK_SETTINGS_INIT = 14, HOOK_TOGGLE_SET = 16, HOOK_SHOW_MUSIC = 17, HOOK_SET_MUSIC_VOL = 19, HOOK_PLAYBGM = 20;
 
     sealed class PatchSite
     {
@@ -195,6 +200,7 @@ internal static unsafe class ChartLoader
     static readonly PatchSite g_seekSite = new PatchSite();
     static readonly PatchSite g_startSite = new PatchSite();
     static readonly PatchSite g_lenSite = new PatchSite();
+    static readonly PatchSite g_setMusicVolSite = new PatchSite();
     static readonly PatchSite g_playDataBgmSite = new PatchSite();
     static readonly PatchSite g_playBgmSite = new PatchSite();
     static readonly PatchSite g_playingSite = new PatchSite();
@@ -264,7 +270,8 @@ internal static unsafe class ChartLoader
 
     static IntPtr BuildRelay(IntPtr detourFn, int id, IntPtr nearHint)
     {
-        byte[] code = new byte[56];
+        if (g_captureSlot == IntPtr.Zero) g_captureSlot = Marshal.AllocHGlobal(4);
+        byte[] code = new byte[80];
         int o = 0;
         byte[] prefix = {
             0x9C, 0x50, 0x51, 0x52,
@@ -276,6 +283,11 @@ internal static unsafe class ChartLoader
         Buffer.BlockCopy(prefix, 0, code, 0, prefix.Length);
         Buffer.BlockCopy(BitConverter.GetBytes(id), 0, code, 16, 4);
         o = prefix.Length;
+        // mov r11, g_captureSlot ; movd [r11], xmm1  (capture first float argument)
+        code[o++] = 0x49; code[o++] = 0xBB;
+        Buffer.BlockCopy(BitConverter.GetBytes((long)g_captureSlot), 0, code, o, 8); o += 8;
+        byte[] cap = { 0x66, 0x41, 0x0F, 0x7E, 0x0B };
+        Buffer.BlockCopy(cap, 0, code, o, cap.Length); o += cap.Length;
         code[o++] = 0x48; code[o++] = 0xB8;
         Buffer.BlockCopy(BitConverter.GetBytes((long)detourFn), 0, code, o, 8); o += 8;
         byte[] tail = {
@@ -287,8 +299,10 @@ internal static unsafe class ChartLoader
             0x48, 0x83, 0xC4, 0x08,
             0x9D, 0xC3
         };
-        Buffer.BlockCopy(tail, 0, code, o, tail.Length);
-        return AllocNear(nearHint, code);
+        Buffer.BlockCopy(tail, 0, code, o, tail.Length); o += tail.Length;
+        byte[] real = new byte[o];
+        Buffer.BlockCopy(code, 0, real, 0, o);
+        return AllocNear(nearHint, real);
     }
 
     static bool InstallSite(PatchSite s, IntPtr target, IntPtr detourFn, int id)
@@ -331,8 +345,13 @@ internal static unsafe class ChartLoader
     static IntPtr g_table_fake, g_table_text;
     static string g_currentFolder = "";
     static bool g_customActive;
+    static bool g_customPreview;
     static double g_customStartDsp;
     static float g_customLength;
+    static float g_customFade = 1f;
+    static float g_customBaseVol = 1f;
+    static IntPtr g_lastAudioMgr;
+    static int g_vcaMasterOff = -1, g_vcaMusicOff = -1;
     static IntPtr g_fmodSystem, g_customSound, g_customChannel, g_fftDsp, g_fftArr, g_intptrClass;
     static IntPtr g_autoFieldOff, g_bgmFieldOff;
     static bool g_autoEnabled, g_autoChecked;
@@ -682,6 +701,8 @@ internal static unsafe class ChartLoader
         p_channel_add_dsp = Hf<pfn_channel_add_dsp>(fmod, "FMOD5_Channel_AddDSP");
         p_dsp_get_param = Hf<pfn_dsp_get_param>(fmod, "FMOD5_DSP_GetParameterData");
         p_dsp_release = Hf<pfn_dsp_release>(fmod, "FMOD5_DSP_Release");
+        p_vca_get_volume = Hf<pfn_vca_get_volume>(fmod, "FMOD_Studio_VCA_GetVolume");
+        p_channel_setvol = Hf<pfn_channel_set_volume>(fmod, "FMOD5_Channel_SetVolume");
         if (p_create_sound == null) { L("fmod: exports missing"); return; }
         if (g_intptrClass == IntPtr.Zero) g_intptrClass = p_class_from_name(GetImage("mscorlib.dll"), "System", "IntPtr");
         } // end export load
@@ -705,6 +726,33 @@ internal static unsafe class ChartLoader
     // ---------------- audio ----------------
     const double kAudioLead = 0.35;
 
+    static float Clamp01(float v) { return v < 0f ? 0f : (v > 1f ? 1f : v); }
+
+    static float ReadVcaVolume(IntPtr audioMgr, int off)
+    {
+        if (audioMgr == IntPtr.Zero || off < 0 || p_vca_get_volume == null) return 1f;
+        IntPtr vca = *(IntPtr*)(audioMgr + off);
+        if (vca == IntPtr.Zero) return 1f;
+        float vol = 1f, final = 1f;
+        int r = p_vca_get_volume(vca, &vol, &final);
+        if (r != 0) return 1f;
+        return Clamp01(vol);
+    }
+
+    static float ReadMusicBaseVolume(IntPtr audioMgr)
+    {
+        return ReadVcaVolume(audioMgr, g_vcaMasterOff) * ReadVcaVolume(audioMgr, g_vcaMusicOff);
+    }
+
+    static void ApplyCustomVolume()
+    {
+        if (g_customChannel == IntPtr.Zero || p_channel_setvol == null) return;
+        float baseVol = ReadMusicBaseVolume(g_lastAudioMgr);
+        g_customBaseVol = baseVol;
+        float v = baseVol * (g_customPreview ? g_customFade : 1f);
+        p_channel_setvol(g_customChannel, v);
+    }
+
     static double CallDspTime(IntPtr audioManager)
     {
         if (m_audio_dsptime == IntPtr.Zero || audioManager == IntPtr.Zero) return 0.0;
@@ -721,6 +769,8 @@ internal static unsafe class ChartLoader
         if (g_customChannel != IntPtr.Zero && p_channel_stop != null) { p_channel_stop(g_customChannel); g_customChannel = IntPtr.Zero; }
         g_customSound = IntPtr.Zero;
         g_customActive = false;
+        g_customPreview = false;
+        g_customFade = 1f;
     }
 
     static string FolderFromAudioName(string nm)
@@ -823,11 +873,13 @@ internal static unsafe class ChartLoader
         IntPtr chan = IntPtr.Zero;
         int pr = p_play_sound(g_fmodSystem, sound, IntPtr.Zero, 1, &chan);
         if (pr != 0 || chan == IntPtr.Zero) { L("audio: playSound=" + pr); return false; }
-        if (preview)
-        {
-            if (p_channel_setpos != null) p_channel_setpos(chan, 30000u, 1);
-        }
-        else
+        g_customPreview = preview;
+        g_lastAudioMgr = audioManager;
+        g_customFade = preview ? 0f : 1f;
+        g_customBaseVol = ReadMusicBaseVolume(audioManager);
+        if (p_channel_setvol != null)
+            p_channel_setvol(chan, g_customBaseVol * (preview ? 0f : 1f));
+        if (!preview)
         {
             if (p_set_delay != null) p_set_delay(chan, startClock, 0, 1);
         }
@@ -841,7 +893,9 @@ internal static unsafe class ChartLoader
         g_customLength = (float)(ms / 1000.0);
         g_customActive = true;
         if (!preview)
-            L("audio: playing " + path + " at clock " + startClock + " (t0 " + t0.ToString("F3") + ", len " + g_customLength.ToString("F2") + "s, total " + swAudio.ElapsedMilliseconds + "ms)");
+            L("audio: playing " + path + " at clock " + startClock + " (t0 " + t0.ToString("F3") + ", len " + g_customLength.ToString("F2") + "s, baseVol " + g_customBaseVol.ToString("F3") + ", total " + swAudio.ElapsedMilliseconds + "ms)");
+        else
+            L("audio: preview start " + path + " (len " + g_customLength.ToString("F2") + "s, baseVol " + g_customBaseVol.ToString("F3") + ")");
         return true;
     }
 
@@ -924,7 +978,9 @@ internal static unsafe class ChartLoader
         IntPtr csImg = GetImage("Assembly-CSharp.dll");
         g_rgmOff = FieldOffset(csImg, "", "RhythmGameManager", "autoPlayTestMode");
         g_audioMgrBgmOff = FieldOffset(csImg, "", "AudioManager", "bgmInstance");
-        L("fields: autoPlayTestMode=" + g_rgmOff.ToString("X") + " bgmInstance=" + g_audioMgrBgmOff.ToString("X"));
+        g_vcaMasterOff = FieldOffset(csImg, "", "AudioManager", "vcaMaster");
+        g_vcaMusicOff = FieldOffset(csImg, "", "AudioManager", "vcaMusicBGM");
+        L("fields: autoPlayTestMode=" + g_rgmOff.ToString("X") + " bgmInstance=" + g_audioMgrBgmOff.ToString("X") + " vcaMaster=" + g_vcaMasterOff + " vcaMusicBGM=" + g_vcaMusicOff);
         if (g_rgmOff < 0) AddFailure("RhythmGameManager.autoPlayTestMode field missing");
         if (g_audioMgrBgmOff < 0) AddFailure("AudioManager.bgmInstance field missing");
 
@@ -990,13 +1046,14 @@ internal static unsafe class ChartLoader
         Hook("PlayMusicBGMScheduled", 2, g_playSchedSite, detourCommon, HOOK_PLAY_SCHED);
         Hook("PlayMusicDataBGMScheduled", 2, g_playDataSchedSite, detourCommon, HOOK_PLAY_DATA_SCHED);
         Hook("PlayMusicDataBGM", 2, g_playDataBgmSite, detourCommon, HOOK_PLAYDATA);
-        Hook("PlayMusicBGM", 2, g_playBgmSite, detourCommon, HOOK_PLAYDATA);
+        Hook("PlayMusicBGM", 2, g_playBgmSite, detourCommon, HOOK_PLAYBGM);
         Hook("IsMusicBGMPlaying", 0, g_playingSite, detourCommon, HOOK_PLAYING);
         Hook("TryGetMusicBGMStartTime", 1, g_startSite, detourCommon, HOOK_STARTTIME);
         Hook("StopMusicBGM", 0, g_stopSite, detourCommon, HOOK_STOP);
         Hook("PauseMusicBGM", 1, g_pauseSite, detourCommon, HOOK_PAUSE);
         Hook("SeekMusicBGM", 1, g_seekSite, detourCommon, HOOK_SEEK);
         Hook("GetMusicBGMLength", 0, g_lenSite, detourFloat, HOOK_BGMLEN);
+        Hook("SetMusicBGMVolume", 1, g_setMusicVolSite, detourCommon, HOOK_SET_MUSIC_VOL);
 
         IntPtr csImg = GetImage("Assembly-CSharp.dll");
         if (csImg != IntPtr.Zero)
@@ -1637,6 +1694,7 @@ internal static unsafe class ChartLoader
                 }
             }
             if (self != IntPtr.Zero && g_rgmOff >= 0) *(byte*)(self + g_rgmOff) = (byte)(g_autoEnabled ? 1 : 0);
+            if (g_customActive && !g_customPreview) ApplyCustomVolume();
             lock (g_cs)
             {
                 UnpatchTarget(g_rgmSite);
@@ -1648,7 +1706,15 @@ internal static unsafe class ChartLoader
 
         if (id == HOOK_PLAYING)
         {
-            if (g_customActive) return (IntPtr)1;
+            if (g_customActive)
+            {
+                if (g_customChannel != IntPtr.Zero && p_channel_playing != null)
+                {
+                    int isPlaying = 0;
+                    if (p_channel_playing(g_customChannel, &isPlaying) == 0) return (IntPtr)(isPlaying != 0 ? 1 : 0);
+                }
+                return (IntPtr)1;
+            }
             IntPtr self = (IntPtr)regs[5];
             IntPtr methodInfo = (IntPtr)regs[4];
             lock (g_cs)
@@ -1703,8 +1769,9 @@ internal static unsafe class ChartLoader
             }
         }
 
-        if (id == HOOK_PLAYDATA)
+        if (id == HOOK_PLAYDATA || id == HOOK_PLAYBGM)
         {
+            PatchSite playSite = id == HOOK_PLAYDATA ? g_playDataBgmSite : g_playBgmSite;
             IntPtr audioMgr = (IntPtr)regs[5];
             IntPtr nameObj = (IntPtr)regs[4];
             string folder = "";
@@ -1721,9 +1788,9 @@ internal static unsafe class ChartLoader
             IntPtr methodInfo = (IntPtr)regs[2];
             lock (g_cs)
             {
-                UnpatchTarget(g_playDataBgmSite);
-                ((delegate* unmanaged<IntPtr, IntPtr, byte, IntPtr, void>)g_playDataBgmSite.target)(audioMgr, nameObj, (byte)(regs[3] & 0xFF), methodInfo);
-                PatchTarget(g_playDataBgmSite);
+                UnpatchTarget(playSite);
+                ((delegate* unmanaged<IntPtr, IntPtr, byte, IntPtr, void>)playSite.target)(audioMgr, nameObj, (byte)(regs[3] & 0xFF), methodInfo);
+                PatchTarget(playSite);
             }
             StopCustomAudio();
             return IntPtr.Zero;
@@ -1783,7 +1850,16 @@ internal static unsafe class ChartLoader
 
         if (id == HOOK_SEEK)
         {
-            if (g_customActive) return IntPtr.Zero;
+            if (g_customActive)
+            {
+                int ms = (int)regs[4];
+                if (ms < 0) ms = 0;
+                if (g_customChannel != IntPtr.Zero && p_channel_setpos != null) p_channel_setpos(g_customChannel, (uint)ms, 1);
+                double now = CallDspTime((IntPtr)regs[5]);
+                if (now > 0) g_customStartDsp = now - ms / 1000.0;
+                L("audio: seek custom to " + ms + "ms");
+                return IntPtr.Zero;
+            }
             IntPtr self = (IntPtr)regs[5];
             int arg = (int)regs[4];
             IntPtr methodInfo = (IntPtr)regs[3];
@@ -1838,6 +1914,26 @@ internal static unsafe class ChartLoader
             }
             if (!g_uiInjected) InjectAutoplayToggle(self);
             RefreshInjectedUi();
+            return IntPtr.Zero;
+        }
+
+        if (id == HOOK_SET_MUSIC_VOL)
+        {
+            float vol = g_captureSlot != IntPtr.Zero ? *(float*)g_captureSlot : 1f;
+            IntPtr self = (IntPtr)regs[5];
+            IntPtr methodInfo = (IntPtr)regs[4];
+            lock (g_cs)
+            {
+                UnpatchTarget(g_setMusicVolSite);
+                ((delegate* unmanaged<IntPtr, float, IntPtr, void>)g_setMusicVolSite.target)(self, vol, methodInfo);
+                PatchTarget(g_setMusicVolSite);
+            }
+            if (g_customActive && g_customPreview)
+            {
+                g_customFade = Clamp01(vol);
+                ApplyCustomVolume();
+                if (vol <= 0.0001f || vol >= 0.999f) L("audio: preview volume " + g_customFade.ToString("F3") + " -> effective " + (g_customBaseVol * g_customFade).ToString("F3"));
+            }
             return IntPtr.Zero;
         }
 
