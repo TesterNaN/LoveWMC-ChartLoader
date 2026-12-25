@@ -74,7 +74,7 @@ python tools/mc2lwmc.py "Symphony Op.1 -CHAOS-\1623402464.mc" -o "game/Mods/Love
 
 - Malody `scroll` 是倍率（可为负或 0），按 `scroll × BPM / 起始 BPM` 换算成 LoveWMC 的 `SPEED` 倍率（`--no-bpm-scale` 可关闭 BPM 归一化）；BPM 变化点也会生成对应的 `SPEED` 事件
 - 自动读取 BGM note 的 `offset`（毫秒）；Malody 中正值表示音频延后播放，LoveWMC 音频从 0 起播，因此所有音符/流速时间减去 offset（`--no-offset` 关闭，`--offset N` 覆盖）
-- 音频与封面需要自行放到同一曲目文件夹（`audio.ogg/mp3`、`bg.jpg/png`）
+- 音频与封面需要自行放到同一曲目文件夹（`audio.ogg/mp3`、`bg.jpg/png`）；封面用 `meta.background` 指向的文件（如 `Symphony Op.1 -CHAOS-.jpg`），Malody 目录里的 `cover.jpg` 往往只是默认占位图
 
 或者用图形界面：
 
