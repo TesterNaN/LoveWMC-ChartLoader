@@ -80,8 +80,9 @@ def convert(d, args):
     base_bpm = anchors[0][2]
     use_bpm = not args.no_bpm_scale
 
-    # audio offset from BGM note (type 1): positive offset means the game starts
-    # the audio offset ms into the file; add it to every chart timestamp.
+    # BGM note (type 1) offset: positive value delays the audio by offset ms in
+    # Malody (audio event at beat + offset). LoveWMC starts audio at 0, so every
+    # chart timestamp is moved earlier by offset to keep the same relation.
     offset_ms = args.offset
     if offset_ms is None:
         offset_ms = 0
@@ -92,7 +93,7 @@ def convert(d, args):
                 except (TypeError, ValueError):
                     pass
                 break
-    off = offset_ms / 1000.0
+    off = -offset_ms / 1000.0
     if args.no_offset:
         off = 0.0
 
@@ -108,12 +109,12 @@ def convert(d, args):
             raise ValueError("bad column %r" % (col,))
         b = beat_val(n["beat"])
         t, _ = beat_time(anchors, b)
-        t += off
+        t = max(0.0, t + off)
         if "endbeat" in n:
             eb = beat_val(n["endbeat"])
             if eb > b:
                 et, _ = beat_time(anchors, eb)
-                notes.append((t, et + off, col + 1))
+                notes.append((t, max(t, et + off), col + 1))
                 continue
         notes.append((t, col + 1))
 
@@ -152,7 +153,7 @@ def convert(d, args):
         v = sc * bpm / base_bpm if use_bpm else sc
         if last_v is None or abs(v - last_v) > 1e-9:
             t, _ = beat_time(anchors, b)
-            speed_events.append((t + off, v))
+            speed_events.append((max(0.0, t + off), v))
             last_v = v
     if not speed_events or speed_events[0][0] > 0:
         first_v = speed_events[0][1] if speed_events else 1.0
@@ -175,7 +176,7 @@ def convert(d, args):
     if args.plot:
         out.append("&plot:%s" % args.plot)
     for t, v in speed_events:
-        out.append("SPEED,%.4f,%.6g" % (max(0.0, t), v))
+        out.append("SPEED,%.4f,%.6g" % (t, v))
     for n in notes:
         if len(n) == 3:
             out.append("%.3f,%.3f,%d" % (n[0], n[1], n[2]))
@@ -199,7 +200,7 @@ def main():
     ap.add_argument("--lv"); ap.add_argument("--difficulty")
     ap.add_argument("--music", default="test"); ap.add_argument("--plot")
     ap.add_argument("--offset", type=float, default=None,
-                    help="override BGM offset in ms (positive starts audio offset ms into file)")
+                    help="override BGM offset in ms (positive delays audio; notes are moved earlier)")
     ap.add_argument("--no-offset", action="store_true", help="ignore BGM offset")
     ap.add_argument("--no-bpm-scale", action="store_true",
                     help="emit raw Malody scroll as SPEED instead of scroll * BPM / first_BPM")
